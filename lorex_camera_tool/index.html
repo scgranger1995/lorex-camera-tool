@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
 <title>Lorex Camera Tool</title>
 <style>
   :root { --bg:#111418; --panel:#1b2027; --line:#2b323c; --text:#e6e9ee; --muted:#8a94a3; --accent:#4da3ff; --ok:#3ccf6a; --warn:#ffb545; --bad:#ff5c5c; }
@@ -87,6 +87,43 @@
   .hidden { display:none !important; }
   .tiny { font-size:11px; color:var(--muted); }
   kbd { background:#0f1317; border:1px solid var(--line); border-radius:3px; padding:0 4px; font-size:11px; }
+
+  /* ---------- phone / narrow layout (Home Assistant companion app, iPhone) ---------- */
+  @media (hover: none) { nav .cam .x { display:block; } }
+  @media (max-width: 900px) {
+    html, body { height:100%; overflow:hidden; }
+    header { height:auto; min-height:44px; padding:6px 10px calc(6px + env(safe-area-inset-top)) 10px; gap:8px; flex-wrap:wrap; }
+    header h1 { font-size:15px; }
+    header .dev { display:none; }
+    .tabs { display:flex; flex:1; justify-content:flex-end; }
+    .tabs button { padding:8px 14px; font-size:14px; }
+    main { display:flex; flex-direction:column; gap:0; padding:0; height:calc(100% - 44px); overflow:auto; -webkit-overflow-scrolling:touch; }
+    nav { position:sticky; top:0; z-index:3; flex:0 0 auto; flex-direction:row; gap:6px; padding:6px; border-radius:0; border:none; border-bottom:1px solid var(--line); overflow-x:auto; overflow-y:hidden; scroll-snap-type:x mandatory; scrollbar-width:none; }
+    nav::-webkit-scrollbar { display:none; }
+    nav .cam { flex:0 0 96px; width:96px; scroll-snap-align:start; }
+    nav .cam .nm { font-size:10px; padding:2px 4px; }
+    nav .cam .sub { display:none; }
+    nav .cam .x { font-size:12px; padding:2px 7px; }
+    nav .add { flex:0 0 84px; font-size:12px; padding:6px; align-self:center; }
+    .view { position:sticky; top:var(--navh, 84px); z-index:2; flex:0 0 auto; width:100%; aspect-ratio:16/9; border-radius:0; background:#000; }
+    .view .badge, .view .motion { font-size:11px; padding:3px 6px; }
+    .view .simbadge { top:32px; }
+    .zoombar { right:6px; bottom:6px; padding:3px; gap:3px; }
+    .zoombar button { width:34px; height:32px; }
+    .zoombar button.wide { padding:0 8px; margin-right:3px; }
+    aside { flex:0 0 auto; border-radius:0; border:none; border-top:1px solid var(--line); padding:12px 14px calc(24px + env(safe-area-inset-bottom)) 14px; overflow:visible; }
+    .row { margin:10px 0; }
+    .row label { font-size:15px; }
+    input[type=range] { height:32px; }
+    select, input[type=text], input[type=password] { font-size:16px; padding:8px 10px; }   /* 16px stops iOS zooming into fields */
+    button.primary, button.ghost { padding:10px 14px; font-size:15px; }
+    .win button { padding:10px 6px; font-size:14px; }
+    .hint, .tiny { font-size:12px; }
+    .modal { align-items:stretch; }
+    .modal .box { width:100%; max-height:none; border-radius:0; padding:14px 14px calc(14px + env(safe-area-inset-bottom)) 14px; }
+    .modal table { display:block; overflow-x:auto; white-space:nowrap; }
+    .modal .creds { grid-template-columns:1fr; }
+  }
 </style>
 </head>
 <body>
@@ -127,7 +164,7 @@
   <aside id="panel-motion">
     <h2>Motion detection</h2>
     <div class="row toggle"><input type="checkbox" id="md-enable"><label for="md-enable">Enabled</label></div>
-    <div class="hint">Click or drag on the picture to paint cells for the selected region. Hold <kbd>Alt</kbd>/<kbd>Option</kbd> to erase. Scroll or pinch to zoom, two-finger scroll or <kbd>Space</kbd>+drag to pan.</div>
+    <div class="hint">Click or drag on the picture to paint cells for the selected region. Hold <kbd>Alt</kbd>/<kbd>Option</kbd> to erase. Scroll or pinch to zoom, two-finger scroll or <kbd>Space</kbd>+drag to pan. On a phone: one finger paints, two fingers zoom and pan, tap a painted cell to clear it.</div>
 
     <h2>Region</h2>
     <div class="win" id="windows"></div>
@@ -382,6 +419,8 @@
   }, 2500);
 
   function layout() {
+    // phone layout: the video sticks right below the camera strip, whatever height the strip ends up
+    if (window.innerWidth <= 900) document.documentElement.style.setProperty('--navh', $('strip').offsetHeight + 'px');
     const vw = view.clientWidth, vh = view.clientHeight;
     const nw = img.naturalWidth || 16, nh = img.naturalHeight || 9;
     const s = Math.min(vw / nw, vh / nh);
@@ -423,6 +462,7 @@
     else zoomAt(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX, e.clientY);  // plain mouse wheel at 100%
   }, { passive:false });
   window.addEventListener('resize', layout);
+  window.addEventListener('orientationchange', () => setTimeout(layout, 300));
   let spaceDown = false;
   window.addEventListener('keydown', e => { if (e.code === 'Space' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { spaceDown = true; view.classList.add('panmode'); e.preventDefault(); } });
   window.addEventListener('keyup', e => { if (e.code === 'Space') { spaceDown = false; if (inMotionTab()) view.classList.remove('panmode'); } });
@@ -527,20 +567,50 @@
   const getBit = (w, r, c) => ((w.region[r] >>> c) & 1) === 1;
   const setBit = (w, r, c, on) => { w.region[r] = on ? (w.region[r] | (1 << c)) >>> 0 : (w.region[r] & ~(1 << c)) >>> 0; };
   canvas.addEventListener('contextmenu', e => e.preventDefault());
+  // Touch: one finger paints (Motion tab) or pans (Picture tab); two fingers pinch-zoom and pan.
+  const pointers = new Map(); let pinch = null, paintUndo = null;
+  function pinchStart() {
+    const [a, b] = [...pointers.values()];
+    const vr = view.getBoundingClientRect();
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y), zoom0: zoom, px: (mx - vr.left - fit.left - tx) / zoom, py: (my - vr.top - fit.top - ty) / zoom };
+    if (paintUndo) { paintUndo(); paintUndo = null; drawGrid(); }   // a second finger arrived: undo the cell the first finger just toggled
+    painting = null; pan = null; view.classList.add('panning');
+  }
+  function pinchMove() {
+    const [a, b] = [...pointers.values()];
+    const vr = view.getBoundingClientRect();
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, d = Math.hypot(a.x - b.x, a.y - b.y);
+    zoom = Math.max(1, Math.min(10, pinch.zoom0 * (d / Math.max(1, pinch.d0))));
+    tx = (mx - vr.left - fit.left) - pinch.px * zoom; ty = (my - vr.top - fit.top) - pinch.py * zoom;
+    applyTransform();
+  }
   canvas.addEventListener('pointerdown', ev => {
-    canvas.setPointerCapture(ev.pointerId);
+    try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
+    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (pointers.size === 2) { pinchStart(); return; }
+    if (pointers.size > 2) return;
     if (!inMotionTab() || spaceDown || ev.button !== 0) { pan = { x: ev.clientX, y: ev.clientY, tx, ty }; view.classList.add('panning'); return; }
     const w = md.windows[cur]; const cell = cellAt(ev); if (!w || !cell) return;
-    painting = ev.altKey ? false : !getBit(w, cell.r, cell.c);
+    const before = getBit(w, cell.r, cell.c);
+    painting = ev.altKey ? false : !before;
     setBit(w, cell.r, cell.c, painting); drawGrid();
+    paintUndo = () => setBit(w, cell.r, cell.c, before);
+    setTimeout(() => { paintUndo = null; }, 250);
   });
   canvas.addEventListener('pointermove', ev => {
+    if (pointers.has(ev.pointerId)) pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (pinch) { if (pointers.size >= 2) pinchMove(); return; }
     if (pan) { tx = pan.tx + (ev.clientX - pan.x); ty = pan.ty + (ev.clientY - pan.y); applyTransform(); return; }
     if (painting === null) return;
     const w = md.windows[cur]; const cell = cellAt(ev); if (!w || !cell) return;
     if (getBit(w, cell.r, cell.c) !== painting) { setBit(w, cell.r, cell.c, painting); drawGrid(); }
   });
-  const endPointer = () => { painting = null; pan = null; view.classList.remove('panning'); };
+  const endPointer = ev => {
+    pointers.delete(ev.pointerId);
+    if (pinch && pointers.size < 2) { pinch = null; }
+    if (pointers.size === 0) { painting = null; pan = null; view.classList.remove('panning'); }
+  };
   canvas.addEventListener('pointerup', endPointer); canvas.addEventListener('pointercancel', endPointer);
 
   function drawGrid() {

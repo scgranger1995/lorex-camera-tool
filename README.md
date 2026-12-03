@@ -65,6 +65,12 @@ To use it from a phone or another computer on your network:
 and browse to http://<this Mac's IP>:8787/. Anyone on the LAN can then reach the cameras
 through it, so leave `--lan` off when you don't need it.
 
+## On a phone
+
+Below 900 px wide (the Home Assistant companion app on a phone) the layout changes: cameras
+become a horizontal strip, the video pins below it while the settings scroll underneath, one
+finger paints zones, two fingers pinch-zoom and pan, and controls are finger-sized.
+
 ## Resource use
 
 Video is decoded only while someone has the page open; decoders stop 90 s after the last request.
