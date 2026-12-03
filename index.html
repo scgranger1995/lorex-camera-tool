@@ -76,6 +76,12 @@
   .win { display:flex; gap:6px; flex-wrap:wrap; }
   .win button { flex:1; min-width:64px; border:2px solid transparent; border-radius:6px; padding:6px; background:#0f1317; color:var(--text); cursor:pointer; }
   .win button.active { border-color:#fff; }
+  .tools button.active { border-color:var(--accent); color:var(--accent); }
+  .row.sub { margin-left:14px; }
+  .pend.ok b { color:var(--ok); } .pend.bad b { color:var(--bad); }
+  .tiny .ok { color:var(--ok); } .tiny .warn { color:var(--warn); } .tiny .bad { color:var(--bad); }
+  button.mini { padding:2px 8px; font-size:11px; margin-left:6px; }
+  #cp-rows label { display:flex; gap:8px; align-items:center; }
   .hint { color:var(--muted); font-size:12px; }
   .msg { margin-top:10px; font-size:12px; min-height:16px; }
   .msg.ok { color:var(--ok); } .msg.bad { color:var(--bad); } .msg.warn { color:var(--warn); }
@@ -169,26 +175,58 @@
   <aside id="panel-motion">
     <h2>Motion detection</h2>
     <div class="row toggle"><input type="checkbox" id="md-enable"><label for="md-enable">Enabled</label></div>
-    <div class="hint">Click or drag on the picture to paint cells for the selected region. Hold <kbd>Alt</kbd>/<kbd>Option</kbd> to erase. Scroll or pinch to zoom, two-finger scroll or <kbd>Space</kbd>+drag to pan. On a phone: one finger paints, two fingers zoom and pan, tap a painted cell to clear it.</div>
+    <div class="tiny" id="md-state"></div>
 
-    <h2>Region</h2>
+    <h2>Zones</h2>
     <div class="win" id="windows"></div>
     <div class="row"><label>Name</label><input type="text" id="w-name" style="width:150px"></div>
     <div class="row"><label>Sensitivity</label><input type="range" id="w-sens" min="0" max="100"><span class="val" id="w-sens-v"></span></div>
     <div class="row"><label>Threshold</label><input type="range" id="w-thr" min="0" max="100"><span class="val" id="w-thr-v"></span></div>
-    <div class="row">
-      <button class="ghost" id="w-fill">Fill</button>
-      <button class="ghost" id="w-clear">Clear</button>
-      <button class="ghost" id="w-invert">Invert</button>
+    <div class="row"><label>Snap to grid</label>
+      <select id="w-round"><option value="out">Outward (arm every touched cell)</option><option value="in">Inward (only cells fully inside)</option></select>
     </div>
-    <div class="row toggle"><input type="checkbox" id="show-all" checked><label for="show-all">Show other regions faintly</label></div>
+    <div class="tiny">The camera only knows 22 × 18 cells, so shapes are snapped to that grid. Outward catches a little extra around the shape; pick <b>Inward</b> for a zone that borders a road or a neighbour's yard so nothing outside gets armed. The setting applies to all zones of this camera.</div>
+    <div class="row"><button class="ghost" id="w-del">Delete zone</button></div>
 
-    <h2>Save</h2>
+    <h2>Draw</h2>
+    <div class="win tools" id="tools">
+      <button data-tool="select" title="V">Select</button>
+      <button data-tool="rect" title="R">Rectangle</button>
+      <button data-tool="poly" title="P">Polygon</button>
+      <button data-tool="paint" title="B">Paint</button>
+      <button data-tool="erase" title="E">Erase</button>
+    </div>
+    <div class="hint" id="md-hint"></div>
+    <div class="row">
+      <button class="ghost" id="s-finish">Finish shape</button>
+      <button class="ghost" id="s-del">Delete shape</button>
+      <button class="ghost" id="s-undo" title="Ctrl/Cmd+Z">Undo</button>
+      <button class="ghost" id="s-redo" title="Ctrl/Cmd+Shift+Z">Redo</button>
+    </div>
+    <div class="row">
+      <button class="ghost" id="s-fill">Fill zone</button>
+      <button class="ghost" id="s-clear">Clear zone</button>
+    </div>
+    <div class="row toggle"><input type="checkbox" id="show-all" checked><label for="show-all">Show other zones faintly</label></div>
+    <div class="row toggle"><input type="checkbox" id="show-rects" checked><label for="show-rects">Show the rectangles the camera will get (dashed)</label></div>
+    <div class="row toggle"><input type="checkbox" id="show-outside"><label for="show-outside">Darken what Frigate will mask out</label></div>
+
+    <h2>Frigate</h2>
+    <div class="row toggle"><input type="checkbox" id="fr-on"><label for="fr-on">Also update Frigate's masks</label></div>
+    <div class="row toggle sub"><input type="checkbox" id="fr-obj"><label for="fr-obj">Object mask too (drop objects detected outside the zone)</label></div>
+    <div class="row"><label>Frigate camera</label><select id="fr-name"><option value="">Auto</option></select></div>
+    <div class="tiny" id="fr-status"></div>
+    <div class="row"><button class="ghost" id="fr-settings">Frigate address…</button></div>
+    <div class="tiny">Everything outside your zones becomes Frigate motion masks named <i>outside_zone</i>, <i>outside_zone_2</i>… Other masks (for example the on-screen clock) are left alone. UniFi Protect has no zone editor for these cameras: it takes motion from the camera itself, so sending the zone to the camera is what updates Protect.</div>
+
+    <h2>Send</h2>
     <div class="row">
       <button class="primary" id="md-save">Send to camera</button>
       <button class="ghost" id="md-reload">Reload</button>
+      <button class="ghost" id="md-copy" title="Store this design on other cameras">Copy to…</button>
     </div>
     <div class="msg" id="md-msg"></div>
+    <div id="md-result" class="tiny"></div>
     <div class="tiny" id="md-grid"></div>
 
     <div id="smart-box"></div>
@@ -260,6 +298,38 @@
       <button class="primary" id="d-add">Add selected</button>
     </div>
     <div class="msg" id="d-msg"></div>
+  </div>
+</div>
+
+
+<div id="frmodal" class="modal hidden">
+  <div class="box" style="width:420px; max-height:none">
+    <h3>Frigate</h3>
+    <div class="tiny">Leave the address empty to find the Frigate add-on automatically (its internal port 5000). Enter an address only if Frigate runs elsewhere; the authenticated port 8971 also needs a Frigate user and password.</div>
+    <div class="creds" style="grid-template-columns:1fr">
+      <label>Address<input type="text" id="fs-url" placeholder="auto (http://ccab4aaf-frigate:5000)"></label>
+      <label>User<input type="text" id="fs-user" autocomplete="off"></label>
+      <label>Password<input type="password" id="fs-pass" autocomplete="new-password"></label>
+    </div>
+    <div class="row" style="margin:4px 0 0; justify-content:flex-end">
+      <button class="ghost" id="fs-test">Test</button>
+      <button class="ghost" id="fs-cancel">Cancel</button>
+      <button class="primary" id="fs-save">Save</button>
+    </div>
+    <div class="msg" id="fs-msg"></div>
+  </div>
+</div>
+
+<div id="copymodal" class="modal hidden">
+  <div class="box" style="width:380px; max-height:none">
+    <h3>Copy zones to other cameras</h3>
+    <div class="tiny">The shapes, rounding and settings of this camera are stored on the cameras you tick. Nothing is sent until you open each camera and press Send to camera.</div>
+    <div id="cp-rows" style="display:flex; flex-direction:column; gap:6px"></div>
+    <div class="row" style="margin:4px 0 0; justify-content:flex-end">
+      <button class="ghost" id="cp-cancel">Cancel</button>
+      <button class="primary" id="cp-ok">Copy</button>
+    </div>
+    <div class="msg" id="cp-msg"></div>
   </div>
 </div>
 
@@ -350,7 +420,7 @@
     $('devinfo').textContent = c ? `${c.name} · ${c.type || ''} · fw ${c.version || '?'}` : '';
     showEmpty(!c || !c.connected);
     renderQuality();
-    if (changed) { resetZoom(); md = { windows:[], rows:18, cols:22 }; drawGrid(); sim = null; $('simcanvas').classList.add('hidden'); $('simbadge').classList.add('hidden'); showHD(true); loadMotion(); loadPicture(); }
+    if (changed) { resetZoom(); zd = null; poly = null; drag = null; drawGrid(); $('md-result').innerHTML = ''; $('md-state').innerHTML = ''; sim = null; $('simcanvas').classList.add('hidden'); $('simbadge').classList.add('hidden'); showHD(true); loadMotion(); loadPicture(); }
   }
   function showEmpty(on) { $('empty').classList.toggle('hidden', !on); $('stage').classList.toggle('hidden', on); }
 
@@ -544,102 +614,214 @@
     setTimeout(pollMotion, 600);
   })();
 
-  // ============================================================ motion zones
+  // ============================================================ motion zones: shape editor
+  // A zone is a list of shapes (rectangles, polygons, painted cells) in picture-relative coordinates.
+  // The server snaps them to the camera's 22 x 18 grid (rounding outward or inward), encodes them for the
+  // camera model (rectangle windows on LNB8111, cell masks on LNB9252B) and mirrors the result to Frigate.
   const COLORS = ['rgba(255,80,80,A)', 'rgba(80,200,255,A)', 'rgba(120,255,120,A)', 'rgba(255,210,80,A)'];
-  let md = { enable:false, rows:18, cols:22, windows:[] };
-  let cur = 0, painting = null, pan = null;
-
-  function parseMotion(cfg) {
-    md.enable = cfg['MotionDetect[0].Enable'] === 'true';
-    const wins = {}; let rows = 0;
-    for (const k in cfg) {
-      const m = k.match(/^MotionDetect\[0\]\.MotionDetectWindow\[(\d+)\]\.(.+)$/); if (!m) continue;
-      const i = +m[1], f = m[2];
-      wins[i] = wins[i] || { id:i, name:'Region'+(i+1), sens:60, thr:5, region:[] };
-      const r = f.match(/^Region\[(\d+)\]$/);
-      if (r) { wins[i].region[+r[1]] = +cfg[k]; rows = Math.max(rows, +r[1]+1); }
-      else if (f === 'Name') wins[i].name = cfg[k];
-      else if (f === 'Sensitive') wins[i].sens = +cfg[k];
-      else if (f === 'Threshold') wins[i].thr = +cfg[k];
-    }
-    md.windows = Object.values(wins).sort((a,b)=>a.id-b.id);
-    if (!md.windows.length) {
-      const region = [];
-      for (const k in cfg) { const r = k.match(/^MotionDetect\[0\]\.Region\[(\d+)\]$/); if (r) { region[+r[1]] = +cfg[k]; rows = Math.max(rows, +r[1]+1); } }
-      md.windows = [{ id:0, name:'Region', sens:+(cfg['MotionDetect[0].Sensitive']||60), thr:+(cfg['MotionDetect[0].Level']||3), region, legacy:true }];
-    }
-    md.rows = rows || 18;
-    let maxBit = 0;
-    md.windows.forEach(w => w.region.forEach(v => { if (v) maxBit = Math.max(maxBit, Math.floor(Math.log2(v))+1); }));
-    md.cols = Math.max(22, maxBit);
-    md.windows.forEach(w => { for (let r=0;r<md.rows;r++) if (w.region[r]===undefined) w.region[r]=0; });
-    cur = Math.min(cur, md.windows.length-1);
-  }
+  const GRID = { cols: 22, rows: 18 };
+  let zd = null;                       // zone document from the server: design, plan, camera state
+  let cur = 0, tool = 'select', sel = -1, drag = null, poly = null, painting = null, pan = null, snap = null;
+  let undoStack = [], redoStack = [], dirty = false, planTimer = null, planSeq = 0;
+  const clone = o => JSON.parse(JSON.stringify(o));
+  const design = () => zd && zd.design;
+  const zone = () => (design() && design().zones[cur]) || null;
+  const clamp01 = v => Math.min(1, Math.max(0, v));
 
   async function loadMotion(keepMsg) {
     if (!curCam) return;
     const cam = curCam;
     if (!keepMsg) setMsg($('md-msg'), 'loading…', 'warn');
     try {
-      const cfg = await api('api/config?cam=' + qcam() + '&name=MotionDetect&name=SmartMotionDetect');
+      const [doc, cfg] = await Promise.all([api('api/zones?cam=' + qcam()), api('api/config?cam=' + qcam() + '&name=SmartMotionDetect')]);
       if (cam !== curCam) return;
-      if (!('MotionDetect[0].Enable' in cfg)) {
-        const why = cfg['__error__MotionDetect'] ? `camera answered ${cfg['__error__MotionDetect']}` : 'camera returned an empty motion config';
-        setMsg($('md-msg'), `Could not read motion settings (${why}). Retrying…`, 'bad');
-        loadMotion.retries = (loadMotion.retries || 0) + 1;
-        if (loadMotion.retries <= 5) setTimeout(() => { if (cam === curCam) loadMotion(true); }, 2000);
-        return;
-      }
       loadMotion.retries = 0;
-      parseMotion(cfg); renderWindows(); drawGrid(); renderSmart(cfg);
-      $('md-grid').textContent = `Grid ${md.cols} × ${md.rows} · ${md.windows.length} region${md.windows.length>1?'s':''}`;
+      zd = doc; cur = Math.max(0, Math.min(cur, zd.design.zones.length - 1)); sel = -1; poly = null; drag = null;
+      undoStack = []; redoStack = []; dirty = false;
+      $('md-enable').checked = zd.enable;
+      renderZones(); renderState(); drawGrid(); renderSmart(cfg);
       if (!keepMsg) setMsg($('md-msg'), '');
-    } catch (e) { setMsg($('md-msg'), e.message, 'bad'); }
+      loadFrigate();
+    } catch (e) {
+      if (cam !== curCam) return;
+      loadMotion.retries = (loadMotion.retries || 0) + 1;
+      setMsg($('md-msg'), `Could not read motion settings (${e.message}).${loadMotion.retries <= 5 ? ' Retrying…' : ''}`, 'bad');
+      if (loadMotion.retries <= 5) setTimeout(() => { if (cam === curCam) loadMotion(true); }, 2000);
+    }
   }
 
-  function renderWindows() {
+  function renderState() {
+    const el = $('md-state'); if (!zd) { el.innerHTML = ''; return; }
+    const p = zd.plan, model = zd.encoding === 'rect' ? 'rectangle windows' : 'cell masks';
+    let s = `${zd.model || 'camera'} · ${model} · ${p.armed} of ${p.total} cells armed`;
+    if (zd.encoding === 'rect') s += ` · ${p.windows.length} of 4 rectangles used`;
+    $('md-grid').textContent = s;
+    let state;
+    if (dirty) state = '<span class="warn">Unsent changes.</span>';
+    else if (zd.derived) state = 'Design read from the camera.';
+    else if (zd.matches) state = '<span class="ok">Camera holds this design ✓</span>';
+    else state = '<span class="warn">The camera holds something else</span> (changed elsewhere, or never sent). <button class="ghost mini" id="md-fromcam">Use the camera\'s zones</button>';
+    const warn = p.warnings.length ? `<div class="warn">${p.warnings.join(' ')}</div>` : '';
+    el.innerHTML = `<div>${state}</div>${warn}`;
+    const b = $('md-fromcam'); if (b) b.onclick = async () => { const doc = await api('api/zones?cam=' + qcam() + '&fresh=1'); zd = doc; cur = 0; sel = -1; dirty = true; undoStack = []; renderZones(); renderState(); drawGrid(); loadFrigate(); };
+  }
+  function markDirty() { dirty = true; renderState(); }
+
+  // ---- zone list + per-zone settings
+  function renderZones() {
     const box = $('windows'); box.innerHTML = '';
-    md.windows.forEach((w, i) => {
+    const d = design(); if (!d) return;
+    d.zones.forEach((z, i) => {
       const b = document.createElement('button');
-      b.textContent = w.name || ('Region ' + (i+1));
+      b.textContent = z.name || ('Zone ' + (i + 1));
       b.style.background = COLORS[i % 4].replace('A', '0.35');
       b.classList.toggle('active', i === cur);
-      b.onclick = () => { cur = i; renderWindows(); drawGrid(); };
+      b.onclick = () => { if (poly) finishPoly(); cur = i; sel = -1; renderZones(); drawGrid(); };
       box.appendChild(b);
     });
-    const w = md.windows[cur]; if (!w) return;
-    $('md-enable').checked = md.enable;
-    $('w-name').value = w.name; $('w-name').disabled = !!w.legacy;
-    $('w-sens').value = w.sens; $('w-sens-v').textContent = w.sens;
-    $('w-thr').value = w.thr; $('w-thr-v').textContent = w.thr;
+    if (d.zones.length < 4 && !zd.legacy) {
+      const b = document.createElement('button'); b.textContent = '+'; b.title = 'Add a zone (each has its own sensitivity and threshold)';
+      b.onclick = () => { pushUndo(); const z = zone() || { sens: 45, thr: 15 }; d.zones.push({ name: 'Zone ' + (d.zones.length + 1), sens: z.sens, thr: z.thr, shapes: [] }); cur = d.zones.length - 1; sel = -1; renderZones(); schedulePlan(); markDirty(); };
+      box.appendChild(b);
+    }
+    const z = zone(); if (!z) return;
+    $('w-name').value = z.name; $('w-name').disabled = !!zd.legacy;
+    $('w-sens').value = z.sens; $('w-sens-v').textContent = z.sens;
+    $('w-thr').value = z.thr; $('w-thr-v').textContent = z.thr;
+    $('w-round').value = d.rounding || 'out';
+    $('w-del').disabled = d.zones.length <= 1;
+    $('fr-on').checked = d.frigate.enabled; $('fr-obj').checked = d.frigate.objects; $('fr-obj').disabled = !d.frigate.enabled;
+    $('show-rects').parentElement.classList.toggle('hidden', zd.encoding !== 'rect');
+    renderShapeButtons();
   }
-  $('w-name').oninput = e => { if (md.windows[cur]) md.windows[cur].name = e.target.value; };
-  $('w-sens').oninput = e => { if (md.windows[cur]) md.windows[cur].sens = +e.target.value; $('w-sens-v').textContent = e.target.value; };
-  $('w-thr').oninput = e => { if (md.windows[cur]) md.windows[cur].thr = +e.target.value; $('w-thr-v').textContent = e.target.value; };
-  $('md-enable').onchange = e => { md.enable = e.target.checked; };
-  $('show-all').onchange = drawGrid;
-  const full = () => (md.cols >= 31 ? 0xFFFFFFFF : (1 << md.cols) - 1) >>> 0;
-  $('w-fill').onclick = () => { if (md.windows[cur]) { md.windows[cur].region = md.windows[cur].region.map(() => full()); drawGrid(); } };
-  $('w-clear').onclick = () => { if (md.windows[cur]) { md.windows[cur].region = md.windows[cur].region.map(() => 0); drawGrid(); } };
-  $('w-invert').onclick = () => { if (md.windows[cur]) { md.windows[cur].region = md.windows[cur].region.map(v => (~v & full()) >>> 0); drawGrid(); } };
-  function cellAt(ev) {
+  $('w-name').oninput = e => { const z = zone(); if (z) { z.name = e.target.value; renderZones(); markDirty(); } };
+  $('w-sens').oninput = e => { const z = zone(); if (z) { z.sens = +e.target.value; markDirty(); } $('w-sens-v').textContent = e.target.value; };
+  $('w-thr').oninput = e => { const z = zone(); if (z) { z.thr = +e.target.value; markDirty(); } $('w-thr-v').textContent = e.target.value; };
+  $('w-round').onchange = e => { if (design()) { pushUndo(); design().rounding = e.target.value; schedulePlan(); markDirty(); } };
+  $('md-enable').onchange = () => { if (zd) markDirty(); };
+  $('w-del').onclick = () => { const d = design(); if (!d || d.zones.length <= 1) return; pushUndo(); d.zones.splice(cur, 1); cur = Math.max(0, cur - 1); sel = -1; renderZones(); schedulePlan(); markDirty(); };
+  $('show-all').onchange = drawGrid; $('show-outside').onchange = drawGrid; $('show-rects').onchange = drawGrid;
+  $('fr-on').onchange = e => { if (design()) { design().frigate.enabled = e.target.checked; $('fr-obj').disabled = !e.target.checked; markDirty(); } };
+  $('fr-obj').onchange = e => { if (design()) { design().frigate.objects = e.target.checked; markDirty(); } };
+  $('fr-name').onchange = e => { if (design()) { design().frigate.name = e.target.value; markDirty(); loadFrigate(); } };
+
+  // ---- tools
+  const TOOLS = { select: 'Select: click a shape to select it, drag to move, drag the handles to resize. Double-click a polygon corner to remove it, click the small dot on an edge to add one.',
+                  rect: 'Rectangle: drag on the picture to draw one. Then switch to Select to move or resize it.',
+                  poly: 'Polygon: click to place each corner, click the first corner (or press Enter / Finish shape) to close it. Esc cancels, Backspace removes the last corner.',
+                  paint: 'Paint: click or drag to arm cells of the grid one by one. Hold Alt/Option to erase.',
+                  erase: 'Erase: click or drag to clear painted cells. Shapes are not affected; move or delete them instead.' };
+  function setTool(t) {
+    if (poly && t !== 'poly') finishPoly();
+    tool = t; sel = -1;
+    document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
+    $('md-hint').textContent = TOOLS[t];
+    view.classList.toggle('panmode', false);
+    renderShapeButtons(); drawGrid();
+  }
+  document.querySelectorAll('#tools button').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+  function renderShapeButtons() {
+    $('s-del').disabled = sel < 0; $('s-undo').disabled = !undoStack.length; $('s-redo').disabled = !redoStack.length;
+    $('s-finish').classList.toggle('hidden', !poly);
+    $('s-clear').disabled = !zone() || !zone().shapes.length;
+  }
+  function pushUndo() { if (!design()) return; undoStack.push(clone(design())); if (undoStack.length > 60) undoStack.shift(); redoStack = []; renderShapeButtons(); }
+  function restore(d) { zd.design = d; cur = Math.min(cur, d.zones.length - 1); sel = -1; poly = null; renderZones(); schedulePlan(); markDirty(); }
+  $('s-undo').onclick = () => { if (!undoStack.length) return; redoStack.push(clone(design())); restore(undoStack.pop()); };
+  $('s-redo').onclick = () => { if (!redoStack.length) return; undoStack.push(clone(design())); restore(redoStack.pop()); };
+  $('s-del').onclick = () => { const z = zone(); if (!z || sel < 0) return; pushUndo(); z.shapes.splice(sel, 1); sel = -1; drawGrid(); schedulePlan(); markDirty(); renderShapeButtons(); };
+  $('s-clear').onclick = () => { const z = zone(); if (!z) return; pushUndo(); z.shapes = []; sel = -1; drawGrid(); schedulePlan(); markDirty(); renderShapeButtons(); };
+  $('s-fill').onclick = () => { const z = zone(); if (!z) return; pushUndo(); z.shapes = [{ type: 'rect', x1: 0, y1: 0, x2: 1, y2: 1 }]; sel = 0; drawGrid(); schedulePlan(); markDirty(); renderShapeButtons(); };
+  $('s-finish').onclick = () => finishPoly();
+
+  // ---- the plan (snapped cells, camera rectangles, Frigate masks) comes from the server; refresh it as shapes change
+  function schedulePlan() {
+    clearTimeout(planTimer);
+    planTimer = setTimeout(async () => {
+      if (!zd || !curCam) return;
+      const seq = ++planSeq, cam = curCam;
+      try {
+        const r = await post('api/zones/preview', { cam, design: design() });
+        if (seq !== planSeq || cam !== curCam || !zd) return;
+        zd.plan = r.plan; zd.encoding = r.encoding; renderState(); drawGrid();
+      } catch (e) { /* keep the previous plan */ }
+    }, 60);
+  }
+
+  // ---- geometry helpers (picture-relative coordinates)
+  function relPos(ev) {
     const r = canvas.getBoundingClientRect();
-    const x = (ev.clientX - r.left) / r.width, y = (ev.clientY - r.top) / r.height;
-    if (x < 0 || y < 0 || x >= 1 || y >= 1) return null;
-    return { c: Math.floor(x * md.cols), r: Math.floor(y * md.rows) };
+    return { x: clamp01((ev.clientX - r.left) / r.width), y: clamp01((ev.clientY - r.top) / r.height), inside: ev.clientX >= r.left && ev.clientY >= r.top && ev.clientX < r.right && ev.clientY < r.bottom };
   }
-  const getBit = (w, r, c) => ((w.region[r] >>> c) & 1) === 1;
-  const setBit = (w, r, c, on) => { w.region[r] = on ? (w.region[r] | (1 << c)) >>> 0 : (w.region[r] & ~(1 << c)) >>> 0; };
-  canvas.addEventListener('contextmenu', e => e.preventDefault());
-  // Touch: one finger paints (Motion tab) or pans (Picture tab); two fingers pinch-zoom and pan.
-  const pointers = new Map(); let pinch = null, paintUndo = null;
+  const cssW = () => canvas.width / DPR, cssH = () => canvas.height / DPR;
+  const tolPx = () => 9 / zoom;                              // handle hit radius in stage px, constant on screen
+  const rectHandles = s => { const xm = (s.x1 + s.x2) / 2, ym = (s.y1 + s.y2) / 2; return { nw: [s.x1, s.y1], n: [xm, s.y1], ne: [s.x2, s.y1], e: [s.x2, ym], se: [s.x2, s.y2], s: [xm, s.y2], sw: [s.x1, s.y2], w: [s.x1, ym] }; };
+  const nearPt = (p, q) => Math.abs((p.x - q[0]) * cssW()) <= tolPx() && Math.abs((p.y - q[1]) * cssH()) <= tolPx();
+  const pointInPoly = (x, y, pts) => { let inside = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < xi + (y - yi) * (xj - xi) / (yj - yi)) inside = !inside; } return inside; };
+  function hitTest(z, p) {
+    // handles of the selected shape first, then any shape of this zone (last drawn = on top)
+    if (sel >= 0 && z.shapes[sel]) {
+      const s = z.shapes[sel];
+      if (s.type === 'rect') { for (const [h, q] of Object.entries(rectHandles(s))) if (nearPt(p, q)) return { index: sel, kind: 'handle', handle: h }; }
+      if (s.type === 'poly') {
+        for (let i = 0; i < s.pts.length; i++) if (nearPt(p, s.pts[i])) return { index: sel, kind: 'handle', handle: i };
+        for (let i = 0; i < s.pts.length; i++) { const a = s.pts[i], b = s.pts[(i + 1) % s.pts.length]; if (nearPt(p, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])) return { index: sel, kind: 'insert', handle: i + 1 }; }
+      }
+    }
+    for (let i = z.shapes.length - 1; i >= 0; i--) {
+      const s = z.shapes[i];
+      if (s.type === 'rect' && p.x >= Math.min(s.x1, s.x2) && p.x <= Math.max(s.x1, s.x2) && p.y >= Math.min(s.y1, s.y2) && p.y <= Math.max(s.y1, s.y2)) return { index: i, kind: 'move' };
+      if (s.type === 'poly' && pointInPoly(p.x, p.y, s.pts)) return { index: i, kind: 'move' };
+    }
+    return null;
+  }
+  function cellsShape(z, create) {
+    let s = z.shapes.find(x => x.type === 'cells');
+    if (!s && create) { s = { type: 'cells', rows: new Array(GRID.rows).fill(0) }; z.shapes.push(s); }
+    return s;
+  }
+  let lastCell = null;
+  function paintCell(z, p, on) {
+    const c = Math.min(GRID.cols - 1, Math.floor(p.x * GRID.cols)), r = Math.min(GRID.rows - 1, Math.floor(p.y * GRID.rows));
+    const s = cellsShape(z, on); if (!s) return;
+    // a fast drag skips cells between two pointer events: fill the straight line between them
+    const cells = [[c, r]];
+    if (lastCell && (Math.abs(lastCell[0] - c) > 1 || Math.abs(lastCell[1] - r) > 1)) {
+      const n = Math.max(Math.abs(lastCell[0] - c), Math.abs(lastCell[1] - r));
+      for (let i = 1; i < n; i++) cells.push([Math.round(lastCell[0] + (c - lastCell[0]) * i / n), Math.round(lastCell[1] + (r - lastCell[1]) * i / n)]);
+    }
+    lastCell = [c, r];
+    let changed = false;
+    cells.forEach(([cc, rr]) => { const before = s.rows[rr]; s.rows[rr] = on ? (s.rows[rr] | (1 << cc)) >>> 0 : (s.rows[rr] & ~(1 << cc)) >>> 0; if (s.rows[rr] !== before) changed = true; });
+    if (changed) { drawGrid(); schedulePlan(); }
+  }
+  function finishPoly() {
+    if (!poly) return;
+    const pts = poly.pts;
+    if (pts.length >= 2 && nearPt({ x: pts[pts.length - 1][0], y: pts[pts.length - 1][1] }, pts[pts.length - 2])) pts.pop();   // double-click leaves a duplicate corner
+    const z = zone();
+    if (z && pts.length >= 3) { pushUndo(); z.shapes.push({ type: 'poly', pts }); sel = z.shapes.length - 1; markDirty(); schedulePlan(); }
+    poly = null; drawGrid(); renderShapeButtons();
+  }
+  function commitSnap() {
+    if (snap && JSON.stringify(snap) !== JSON.stringify(design())) { undoStack.push(snap); if (undoStack.length > 60) undoStack.shift(); redoStack = []; markDirty(); }
+    snap = null; renderShapeButtons();
+  }
+  function cancelGesture() {   // a second finger arrived: undo whatever the first finger started
+    if (snap) { zd.design = snap; snap = null; renderZones(); }
+    if (drag && drag.kind === 'new-rect') { const z = zone(); if (z) z.shapes = z.shapes.filter(s => s !== drag.s); sel = -1; }
+    drag = null; painting = null; drawGrid(); schedulePlan();
+  }
+
+  // ---- pointer handling: one finger/mouse edits with the current tool, right button or Space drags the picture,
+  //      two fingers pinch-zoom and pan (Picture tab: one finger pans).
+  const pointers = new Map(); let pinch = null;
   function pinchStart() {
     const [a, b] = [...pointers.values()];
     const vr = view.getBoundingClientRect();
     const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
     pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y), zoom0: zoom, px: (mx - vr.left - fit.left - tx) / zoom, py: (my - vr.top - fit.top - ty) / zoom };
-    if (paintUndo) { paintUndo(); paintUndo = null; drawGrid(); }   // a second finger arrived: undo the cell the first finger just toggled
-    painting = null; pan = null; view.classList.add('panning');
+    cancelGesture(); pan = null; view.classList.add('panning');
   }
   function pinchMove() {
     const [a, b] = [...pointers.values()];
@@ -649,74 +831,228 @@
     tx = (mx - vr.left - fit.left) - pinch.px * zoom; ty = (my - vr.top - fit.top) - pinch.py * zoom;
     applyTransform();
   }
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('pointerdown', ev => {
     try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     if (pointers.size === 2) { pinchStart(); return; }
     if (pointers.size > 2) return;
-    if (!inMotionTab() || spaceDown || ev.button !== 0) { pan = { x: ev.clientX, y: ev.clientY, tx, ty }; view.classList.add('panning'); return; }
-    const w = md.windows[cur]; const cell = cellAt(ev); if (!w || !cell) return;
-    const before = getBit(w, cell.r, cell.c);
-    painting = ev.altKey ? false : !before;
-    setBit(w, cell.r, cell.c, painting); drawGrid();
-    paintUndo = () => setBit(w, cell.r, cell.c, before);
-    setTimeout(() => { paintUndo = null; }, 250);
+    if (!inMotionTab() || spaceDown || ev.button !== 0 || !zd) { pan = { x: ev.clientX, y: ev.clientY, tx, ty }; view.classList.add('panning'); return; }
+    const z = zone(); if (!z) return;
+    const p = relPos(ev);
+    if (tool === 'poly') {
+      if (!poly) poly = { pts: [], mouse: p };
+      if (poly.pts.length >= 3 && nearPt(p, poly.pts[0])) { finishPoly(); return; }
+      poly.pts.push([p.x, p.y]); poly.mouse = p; drawGrid(); renderShapeButtons(); return;
+    }
+    snap = clone(design());
+    if (tool === 'paint' || tool === 'erase') { painting = tool === 'paint' && !ev.altKey; lastCell = null; paintCell(z, p, painting); return; }
+    if (tool === 'rect') { const s = { type: 'rect', x1: p.x, y1: p.y, x2: p.x, y2: p.y }; z.shapes.push(s); sel = z.shapes.length - 1; drag = { kind: 'new-rect', s }; drawGrid(); return; }
+    const hit = hitTest(z, p);
+    if (hit) {
+      sel = hit.index;
+      const s = z.shapes[sel];
+      if (hit.kind === 'insert') { s.pts.splice(hit.handle, 0, [p.x, p.y]); hit.kind = 'handle'; }
+      drag = { kind: hit.kind, handle: hit.handle, s, start: p, orig: clone(s) };
+    } else { sel = -1; snap = null; }
+    drawGrid(); renderShapeButtons();
   });
   canvas.addEventListener('pointermove', ev => {
     if (pointers.has(ev.pointerId)) pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     if (pinch) { if (pointers.size >= 2) pinchMove(); return; }
     if (pan) { tx = pan.tx + (ev.clientX - pan.x); ty = pan.ty + (ev.clientY - pan.y); applyTransform(); return; }
-    if (painting === null) return;
-    const w = md.windows[cur]; const cell = cellAt(ev); if (!w || !cell) return;
-    if (getBit(w, cell.r, cell.c) !== painting) { setBit(w, cell.r, cell.c, painting); drawGrid(); }
+    if (!zd || !inMotionTab()) return;
+    const p = relPos(ev);
+    if (poly) { poly.mouse = p; drawGrid(); return; }
+    if (painting !== null) { paintCell(zone(), p, painting); return; }
+    if (!drag) { if (tool === 'select') canvas.style.cursor = (zone() && hitTest(zone(), p)) ? 'move' : 'crosshair'; return; }
+    const s = drag.s, o = drag.orig;
+    if (drag.kind === 'new-rect') { s.x2 = p.x; s.y2 = p.y; }
+    else if (drag.kind === 'move') {
+      let dx = p.x - drag.start.x, dy = p.y - drag.start.y;
+      if (s.type === 'rect') { dx = Math.max(-Math.min(o.x1, o.x2), Math.min(1 - Math.max(o.x1, o.x2), dx)); dy = Math.max(-Math.min(o.y1, o.y2), Math.min(1 - Math.max(o.y1, o.y2), dy)); s.x1 = o.x1 + dx; s.x2 = o.x2 + dx; s.y1 = o.y1 + dy; s.y2 = o.y2 + dy; }
+      else if (s.type === 'poly') { const xs = o.pts.map(q => q[0]), ys = o.pts.map(q => q[1]); dx = Math.max(-Math.min(...xs), Math.min(1 - Math.max(...xs), dx)); dy = Math.max(-Math.min(...ys), Math.min(1 - Math.max(...ys), dy)); s.pts = o.pts.map(q => [q[0] + dx, q[1] + dy]); }
+    } else if (drag.kind === 'handle') {
+      if (s.type === 'rect') { const h = drag.handle; if (h.includes('w')) s.x1 = p.x; if (h.includes('e')) s.x2 = p.x; if (h.includes('n')) s.y1 = p.y; if (h.includes('s')) s.y2 = p.y; }
+      else if (s.type === 'poly') s.pts[drag.handle] = [p.x, p.y];
+    }
+    drawGrid(); schedulePlan();
   });
   const endPointer = ev => {
     pointers.delete(ev.pointerId);
-    if (pinch && pointers.size < 2) { pinch = null; }
-    if (pointers.size === 0) { painting = null; pan = null; view.classList.remove('panning'); }
+    if (pinch && pointers.size < 2) pinch = null;
+    if (pointers.size) return;
+    pan = null; view.classList.remove('panning');
+    if (painting !== null) { painting = null; commitSnap(); return; }
+    if (drag) {
+      const s = drag.s;
+      if (s.type === 'rect') { const x1 = Math.min(s.x1, s.x2), x2 = Math.max(s.x1, s.x2), y1 = Math.min(s.y1, s.y2), y2 = Math.max(s.y1, s.y2); Object.assign(s, { x1, y1, x2, y2 }); }
+      if (drag.kind === 'new-rect' && (s.x2 - s.x1 < 0.01 || s.y2 - s.y1 < 0.01)) { const z = zone(); if (z) z.shapes = z.shapes.filter(x => x !== s); sel = -1; snap = null; }
+      drag = null; commitSnap(); drawGrid(); schedulePlan();
+    } else if (snap) snap = null;
+    renderShapeButtons();
   };
   canvas.addEventListener('pointerup', endPointer); canvas.addEventListener('pointercancel', endPointer);
+  canvas.addEventListener('dblclick', ev => {
+    if (!zd || !inMotionTab()) return;
+    if (poly) { finishPoly(); return; }
+    const z = zone(); if (!z || tool !== 'select' || sel < 0) return;
+    const s = z.shapes[sel]; if (!s || s.type !== 'poly') return;
+    const p = relPos(ev);
+    const i = s.pts.findIndex(q => nearPt(p, q));
+    if (i >= 0 && s.pts.length > 3) { pushUndo(); s.pts.splice(i, 1); drawGrid(); schedulePlan(); markDirty(); }
+  });
+  window.addEventListener('keydown', e => {
+    if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || !inMotionTab() || !zd) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); (e.shiftKey ? $('s-redo') : $('s-undo')).click(); return; }
+    if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); $('s-redo').click(); return; }
+    if (e.key === 'Escape') { if (poly) { poly = null; drawGrid(); renderShapeButtons(); } else { sel = -1; drawGrid(); renderShapeButtons(); } return; }
+    if (e.key === 'Enter' && poly) { finishPoly(); return; }
+    if (e.key === 'Backspace' && poly) { poly.pts.pop(); if (!poly.pts.length) poly = null; drawGrid(); renderShapeButtons(); e.preventDefault(); return; }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && sel >= 0) { $('s-del').click(); e.preventDefault(); return; }
+    const keys = { v: 'select', r: 'rect', p: 'poly', b: 'paint', e: 'erase' };
+    if (!mod && keys[e.key.toLowerCase()]) setTool(keys[e.key.toLowerCase()]);
+  });
 
+  // ---- drawing
   function drawGrid() {
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height);
-    if (!inMotionTab() || !md.windows.length) return;
+    if (!inMotionTab() || !zd) return;
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    const W = canvas.width / DPR, H = canvas.height / DPR, cw = W / md.cols, ch = H / md.rows;
-    md.windows.forEach((w, i) => {
+    const W = cssW(), H = cssH(), cw = W / GRID.cols, ch = H / GRID.rows, k = 1 / zoom;
+    const plan = zd.plan, d = design();
+    // armed cells, per zone
+    plan.zones.forEach((z, i) => {
       if (i !== cur && !$('show-all').checked) return;
-      ctx.fillStyle = COLORS[i % 4].replace('A', i === cur ? '0.45' : '0.18');
-      for (let r = 0; r < md.rows; r++) for (let c = 0; c < md.cols; c++) if (getBit(w, r, c)) ctx.fillRect(c*cw, r*ch, cw, ch);
+      ctx.fillStyle = COLORS[i % 4].replace('A', i === cur ? '0.42' : '0.16');
+      for (let r = 0; r < GRID.rows; r++) for (let c = 0; c < GRID.cols; c++) if ((z.cells[r] >>> c) & 1) ctx.fillRect(c * cw, r * ch, cw, ch);
     });
-    ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 1 / Math.max(1, zoom / 2); ctx.beginPath();
-    for (let c = 0; c <= md.cols; c++) { ctx.moveTo(c*cw, 0); ctx.lineTo(c*cw, H); }
-    for (let r = 0; r <= md.rows; r++) { ctx.moveTo(0, r*ch); ctx.lineTo(W, r*ch); }
+    // Frigate masks = everything outside the zones
+    if ($('show-outside').checked) {
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      plan.outside.forEach(([x1, y1, x2, y2]) => ctx.fillRect(x1 * W, y1 * H, (x2 - x1) * W, (y2 - y1) * H));
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1 / Math.max(1, zoom / 2); ctx.setLineDash([]); ctx.beginPath();
+    for (let c = 0; c <= GRID.cols; c++) { ctx.moveTo(c * cw, 0); ctx.lineTo(c * cw, H); }
+    for (let r = 0; r <= GRID.rows; r++) { ctx.moveTo(0, r * ch); ctx.lineTo(W, r * ch); }
     ctx.stroke();
+    // the rectangles the camera will actually receive (LNB8111)
+    if (zd.encoding === 'rect' && $('show-rects').checked) {
+      ctx.lineWidth = 2 * k; ctx.setLineDash([8 * k, 5 * k]);
+      plan.windows.forEach(w => { const [x1, y1, x2, y2] = w.window.map(v => v / 8191); ctx.strokeStyle = COLORS[w.zone % 4].replace('A', '0.95'); ctx.strokeRect(x1 * W, y1 * H, (x2 - x1) * W, (y2 - y1) * H); });
+      ctx.setLineDash([]);
+    }
+    // shapes of the current zone
+    const z = zone();
+    if (z) z.shapes.forEach((s, i) => drawShape(s, i === sel, W, H, k));
+    if (poly) {
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * k; ctx.setLineDash([5 * k, 4 * k]); ctx.beginPath();
+      poly.pts.forEach(([x, y], i) => i ? ctx.lineTo(x * W, y * H) : ctx.moveTo(x * W, y * H));
+      if (poly.mouse) ctx.lineTo(poly.mouse.x * W, poly.mouse.y * H);
+      ctx.stroke(); ctx.setLineDash([]);
+      poly.pts.forEach(([x, y], i) => handle(x * W, y * H, k, i === 0 && poly.pts.length >= 3 ? '#3ccf6a' : '#fff'));
+    }
+  }
+  function handle(x, y, k, color = '#fff', round = false) {
+    const s = 5 * k;
+    ctx.fillStyle = color; ctx.strokeStyle = '#000'; ctx.lineWidth = 1 * k;
+    if (round) { ctx.beginPath(); ctx.arc(x, y, s * 0.7, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+    else { ctx.fillRect(x - s, y - s, 2 * s, 2 * s); ctx.strokeRect(x - s, y - s, 2 * s, 2 * s); }
+  }
+  function drawShape(s, selected, W, H, k) {
+    ctx.setLineDash([]); ctx.lineWidth = (selected ? 2.5 : 1.5) * k; ctx.strokeStyle = selected ? '#fff' : 'rgba(255,255,255,0.8)';
+    if (s.type === 'rect') {
+      ctx.strokeRect(Math.min(s.x1, s.x2) * W, Math.min(s.y1, s.y2) * H, Math.abs(s.x2 - s.x1) * W, Math.abs(s.y2 - s.y1) * H);
+      if (selected) Object.values(rectHandles(s)).forEach(([x, y]) => handle(x * W, y * H, k));
+    } else if (s.type === 'poly') {
+      ctx.beginPath(); s.pts.forEach(([x, y], i) => i ? ctx.lineTo(x * W, y * H) : ctx.moveTo(x * W, y * H)); ctx.closePath(); ctx.stroke();
+      if (selected) {
+        s.pts.forEach(([x, y], i) => { const b = s.pts[(i + 1) % s.pts.length]; handle((x + b[0]) / 2 * W, (y + b[1]) / 2 * H, k, 'rgba(255,255,255,0.7)', true); });
+        s.pts.forEach(([x, y]) => handle(x * W, y * H, k));
+      }
+    } else if (s.type === 'cells' && selected) {
+      ctx.setLineDash([3 * k, 3 * k]); ctx.lineWidth = 1 * k;
+      const cw = W / GRID.cols, ch = H / GRID.rows;
+      for (let r = 0; r < GRID.rows; r++) for (let c = 0; c < GRID.cols; c++) if ((s.rows[r] >>> c) & 1) ctx.strokeRect(c * cw + 1, r * ch + 1, cw - 2, ch - 2);
+      ctx.setLineDash([]);
+    }
   }
 
-  $('md-save').onclick = async () => {
-    if (!curCam) return;
-    const p = { 'MotionDetect[0].Enable': md.enable ? 'true' : 'false' };
-    md.windows.forEach(w => {
-      if (w.legacy) {
-        w.region.forEach((v, r) => p[`MotionDetect[0].Region[${r}]`] = v);
-        p['MotionDetect[0].Sensitive'] = w.sens; p['MotionDetect[0].Level'] = w.thr;
-      } else {
-        const b = `MotionDetect[0].MotionDetectWindow[${w.id}]`;
-        p[`${b}.Name`] = w.name; p[`${b}.Sensitive`] = w.sens; p[`${b}.Threshold`] = w.thr;
-        w.region.forEach((v, r) => p[`${b}.Region[${r}]`] = v);
-      }
-    });
-    Object.assign(p, paramsFrom(smartPending));
-    setMsg($('md-msg'), 'sending…', 'warn'); $('md-save').disabled = true;
+  // ---- Frigate link for the selected camera
+  async function loadFrigate() {
+    const cam = curCam, d = design(); if (!cam || !d) return;
+    const el = $('fr-status'), sel = $('fr-name');
+    el.textContent = 'checking Frigate…';
     try {
-      await post('api/set', { cam: curCam, params: p });
-      commit(smartPending, smartCfg);
-      setMsg($('md-msg'), 'Saved to camera ✓', 'ok');
-      setTimeout(() => loadMotion(true), 800);
-    } catch (e) { setMsg($('md-msg'), 'Camera refused: ' + e.message, 'bad'); }
+      const s = await api('api/frigate/status?cam=' + qcam() + (d.frigate.name ? '&name=' + encodeURIComponent(d.frigate.name) : ''));
+      if (cam !== curCam) return;
+      sel.innerHTML = '';
+      const auto = document.createElement('option'); auto.value = ''; auto.textContent = s.auto_name ? `Auto: ${s.auto_name}` : (s.ok ? 'Auto: no camera streams from this address' : 'Auto'); sel.appendChild(auto);
+      (s.cameras || []).forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = n; sel.appendChild(o); });
+      sel.value = d.frigate.name || '';
+      if (!s.ok) { el.innerHTML = `<span class="bad">${s.error || 'Frigate not reachable'}</span> — set its address under Frigate address…`; return; }
+      const m = s.masks ? Object.keys(s.masks.motion.items) : [];
+      el.innerHTML = `Frigate ${s.version || ''} at ${s.url}` + (s.name ? ` · camera <b>${s.name}</b>` + (m.length ? ` · masks: ${m.join(', ')}` : ' · no masks yet') : ' · <span class="warn">no matching camera</span>') + (s.error ? ` · <span class="bad">${s.error}</span>` : '');
+    } catch (e) { if (cam === curCam) el.innerHTML = `<span class="bad">${e.message}</span>`; }
+  }
+  $('fr-settings').onclick = async () => {
+    const s = await api('api/settings');
+    $('fs-url').value = s.frigate_url || ''; $('fs-user').value = s.frigate_user || ''; $('fs-pass').value = ''; $('fs-pass').placeholder = s.frigate_password_set ? '(saved — leave blank to keep)' : 'only for the authenticated port 8971';
+    setMsg($('fs-msg'), ''); $('frmodal').classList.remove('hidden');
+  };
+  $('fs-cancel').onclick = () => $('frmodal').classList.add('hidden');
+  async function saveFrigateSettings() {
+    const body = { frigate_url: $('fs-url').value.trim(), frigate_user: $('fs-user').value.trim() };
+    if ($('fs-pass').value) body.frigate_password = $('fs-pass').value;
+    await post('api/settings', body); $('fs-pass').value = '';
+  }
+  $('fs-test').onclick = async () => {
+    setMsg($('fs-msg'), 'testing…', 'warn');
+    try { await saveFrigateSettings(); const s = await api('api/frigate/status'); setMsg($('fs-msg'), s.ok ? `Frigate ${s.version} answered at ${s.url} (${(s.cameras || []).length} cameras)` : (s.error || 'not reachable'), s.ok ? 'ok' : 'bad'); }
+    catch (e) { setMsg($('fs-msg'), e.message, 'bad'); }
+  };
+  $('fs-save').onclick = async () => { try { await saveFrigateSettings(); $('frmodal').classList.add('hidden'); loadFrigate(); } catch (e) { setMsg($('fs-msg'), e.message, 'bad'); } };
+
+  // ---- copy this design to other cameras (stored there; press Send on each to apply)
+  $('md-copy').onclick = () => {
+    const box = $('cp-rows'); box.innerHTML = '';
+    cameras.filter(c => c.id !== curCam).forEach(c => { const l = document.createElement('label'); l.className = 'toggle'; l.innerHTML = `<input type="checkbox" value="${c.id}"> ${c.name} <span class="tiny">${c.type || ''}</span>`; box.appendChild(l); });
+    setMsg($('cp-msg'), ''); $('copymodal').classList.remove('hidden');
+  };
+  $('cp-cancel').onclick = () => $('copymodal').classList.add('hidden');
+  $('cp-ok').onclick = async () => {
+    const ids = [...$('cp-rows').querySelectorAll('input:checked')].map(i => i.value);
+    if (!ids.length) return setMsg($('cp-msg'), 'Nothing selected', 'warn');
+    const d = clone(design()); d.frigate.name = '';
+    try { for (const id of ids) await post('api/zones/design', { cam: id, design: d }); setMsg($('cp-msg'), `Copied to ${ids.length} camera${ids.length > 1 ? 's' : ''}. Open each one and press Send to camera.`, 'ok'); setTimeout(() => $('copymodal').classList.add('hidden'), 1500); }
+    catch (e) { setMsg($('cp-msg'), e.message, 'bad'); }
+  };
+
+  // ---- send: camera (verified by reading back) + Frigate masks; Protect takes its motion from the camera
+  $('md-save').onclick = async () => {
+    if (!curCam || !zd) return;
+    if (poly) finishPoly();
+    const cam = curCam, d = design();
+    setMsg($('md-msg'), 'sending…', 'warn'); $('md-save').disabled = true; $('md-result').innerHTML = '';
+    try {
+      const r = await post('api/zones/save', { cam, design: d, enable: $('md-enable').checked, targets: { camera: true, frigate: d.frigate.enabled } });
+      const smart = paramsFrom(smartPending);
+      if (Object.keys(smart).length) { await post('api/set', { cam, params: smart }); commit(smartPending, smartCfg); }
+      if (cam !== curCam) return;
+      const line = (label, res, extra) => `<div class="pend ${res.ok ? 'ok' : 'bad'}"><b>${label}</b><span>${res.ok ? '✓ ' : '✗ '}${res.detail || ''}${extra || ''}</span></div>`;
+      $('md-result').innerHTML = line('Camera', r.camera || { ok: true, detail: 'not sent' })
+        + line('Frigate', r.frigate || { ok: true, detail: 'not sent' }, r.frigate && r.frigate.name ? ` (${r.frigate.name})` : '')
+        + `<div class="pend"><b>Protect</b><span>takes motion from the camera itself; no separate zones for third-party cameras</span></div>`;
+      const ok = r.camera && r.camera.ok && (!r.frigate || r.frigate.ok);
+      setMsg($('md-msg'), ok ? 'Sent ✓' : 'Sent with problems, see below', ok ? 'ok' : 'warn');
+      dirty = false;
+      setTimeout(() => { if (cam === curCam) loadMotion(true); }, 600);
+    } catch (e) { setMsg($('md-msg'), 'Failed: ' + e.message, 'bad'); }
     $('md-save').disabled = false;
   };
   $('md-reload').onclick = () => { smartPending[curCam] = {}; loadMotion(); };
+  setTool('select');
 
   // Smart motion (human/vehicle) on cameras that have it; applied immediately like picture settings
   const SMART = [

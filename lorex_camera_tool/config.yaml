@@ -1,5 +1,5 @@
 name: Lorex Camera Tool
-version: "1.0.4"
+version: "1.1.0"
 slug: lorex_camera_tool
 description: Motion zones, picture settings and live view for Dahua-based Lorex IP cameras, without the browser plugin.
 url: https://github.com/scgranger1995/lorex-camera-tool
@@ -8,6 +8,7 @@ init: false
 startup: services
 boot: auto
 host_network: true
+hassio_api: true
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:cctv

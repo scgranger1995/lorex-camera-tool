@@ -1,3 +1,10 @@
+## 1.1.0
+- Motion zones redone as a shape editor: rectangles with resize handles, polygons with draggable corners, painted cells, undo/redo, up to four zones per camera, "Copy to…" other cameras.
+- Fixes zones not applying: the 2017/2018 LNB8111 firmware ignores cell masks and needs rectangle windows (now written, with the exact rectangles shown dashed), the LNB9252B needs its cell masks mirrored (bit 21 = leftmost column); requests are split under the older firmware's ~1000-character limit. After sending, the camera is read back and the result verified.
+- Snap to grid per camera: outward (arm every touched cell) or inward (only cells fully inside).
+- Frigate sync: the area outside the zones is written as Frigate motion masks (and optionally object masks) named outside_zone, outside_zone_2… through Frigate's config API; other masks are kept. Frigate is found automatically next to this add-on, or set under "Frigate address…".
+- `--demo` flag starts the tool with two pretend cameras for trying it without hardware.
+
 ## 1.0.4
 - Cameras open on a frozen full-resolution frame; Live switches to video. Full-res stills come from the decoder or an ffmpeg grab (LNB9252B snapshot.cgi is only 704x480). Fixes an occasional black frame. Quieter motion-event reconnects on 2017 firmware.
 

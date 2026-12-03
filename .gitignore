@@ -2,3 +2,6 @@ server.log
 flash.log
 __pycache__/
 .DS_Store
+# local working files (camera dumps, site scripts, Frigate config with secrets) - never commit
+local/
+.claude/

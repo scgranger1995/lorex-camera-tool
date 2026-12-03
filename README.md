@@ -21,11 +21,23 @@ window.
   a sweep of the local /24 for hosts with web + RTSP ports, then asks each directly for its model
   and firmware. Older Lorex firmware (2017, 2.400.x) that ignores the broadcast and uses HTTP
   Basic auth is supported.
-- **Motion tab** (per camera): the camera's detection regions on its 22 × 18 grid, painted over
-  the live picture. Click or drag to paint, Option to erase, Fill/Clear/Invert, per-region name,
-  sensitivity and threshold, Enable switch, "Send to camera". On cameras with AI motion
-  (LNB9252B) the Smart motion section exposes people/vehicle detection and AI sensitivity.
-  A red MOTION flag (and the thumbnail dot) lights whenever that camera reports a motion event.
+- **Motion tab** (per camera): up to four zones, each drawn as **rectangles** (drag, then move or
+  resize with the handles), **polygons** (click the corners, drag them later, double-click one to
+  remove it, click an edge's dot to add one) or **painted cells**, with undo/redo. The camera only
+  knows a 22 × 18 grid, so the tool shows exactly which cells each shape arms; **Snap to grid**
+  chooses per camera whether shapes round **outward** (arm every touched cell) or **inward** (only
+  cells fully inside; use it where a zone borders a road). Per zone: name, sensitivity, threshold.
+  The encoding is picked per camera model: the 2017/2018 LNB8111 firmware takes up to four
+  rectangle windows (dashed outlines show the exact rectangles it will get; a polygon is covered
+  with rectangles and the tool says when it needs more than four), the LNB9252B takes free-form
+  cell masks. After **Send to camera** the tool reads the camera back and confirms it holds the
+  zone. With **Also update Frigate's masks** the area outside the zones is written to Frigate
+  (motion masks and, optionally, object masks named `outside_zone`, `outside_zone_2`…) through
+  its API, other masks untouched; the Frigate camera is matched by stream address. UniFi Protect
+  takes motion from the camera itself, so there is nothing separate to send. "Copy to…" stores a
+  design on other cameras. On cameras with AI motion (LNB9252B) the Smart motion section exposes
+  people/vehicle detection and AI sensitivity. A red MOTION flag (and the thumbnail dot) lights
+  whenever that camera reports a motion event.
 - **Picture tab** (per camera): brightness, contrast, saturation, hue, gamma, sharpness, noise
   reduction, exposure, backlight/WDR/HLC, day/night, white balance, flip/mirror. Three preview
   modes:
