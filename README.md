@@ -26,7 +26,10 @@ window.
   remove it, click an edge's dot to add one) or **painted cells**, with undo/redo. The camera only
   knows a 22 × 18 grid, so the tool shows exactly which cells each shape arms; **Snap to grid**
   chooses per camera whether shapes round **outward** (arm every touched cell) or **inward** (only
-  cells fully inside; use it where a zone borders a road). Per zone: name, sensitivity, threshold.
+  cells fully inside; use it where a zone borders a road). **Shapes mark** decides per camera what
+  the shapes mean: **areas to watch** (the shapes are the zone) or **areas to ignore** (the shapes
+  are what to leave out, like Frigate's mask editor: the camera is armed everywhere else and Frigate
+  gets the shapes exactly as drawn). Per zone: name, sensitivity, threshold.
   The encoding is picked per camera model: the 2017/2018 LNB8111 firmware takes up to four
   rectangle windows (dashed outlines show the exact rectangles it will get; a polygon is covered
   with rectangles and the tool says when it needs more than four), the LNB9252B takes free-form

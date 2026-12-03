@@ -1,3 +1,6 @@
+## 1.1.3
+- **Shapes mark** per camera: *Areas to watch* (the shapes are the zone, as before) or *Areas to ignore* (the shapes are what to leave out, like Frigate's own mask editor: the camera is armed everywhere else and Frigate gets the shapes themselves, exactly as drawn, instead of a grid-snapped complement). Pick *Areas to ignore* when you have drawn the sky, the road or a neighbour's yard.
+
 ## 1.1.2
 - Frigate applies a mask update a moment after answering; the tool now waits for the masks to show up before reporting instead of flagging them as not applied.
 

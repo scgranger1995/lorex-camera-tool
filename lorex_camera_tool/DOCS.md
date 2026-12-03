@@ -9,7 +9,8 @@ leaves. Full-resolution decoding costs roughly 15–25 % of a CPU core per camer
 switch cameras you rarely look at to **Fast** if the Home Assistant machine is small.
 
 **Motion zones** are drawn as rectangles, polygons or painted cells and snapped to the camera's
-22 × 18 grid (outward or inward, per camera). The add-on encodes them for the camera model
+22 × 18 grid (outward or inward, per camera). Per camera the shapes are either the area to watch
+or, like Frigate's mask editor, the area to ignore. The add-on encodes them for the camera model
 (rectangle windows on LNB8111, cell masks on LNB9252B), reads the camera back to confirm, and can
 mirror the area outside the zones to Frigate as motion/object masks. Frigate is found
 automatically when the Frigate add-on runs on the same Home Assistant (internal port 5000); for a

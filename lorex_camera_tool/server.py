@@ -843,6 +843,33 @@ def rel_rect_polygon(x1, y1, x2, y2):
     return ",".join(fmt_rel(v) for v in (x1, y1, x2, y1, x2, y2, x1, y2))
 
 
+def poly_coords(pts):
+    """A Frigate coordinate string for a list of relative points."""
+    return ",".join(fmt_rel(v) for p in pts for v in p)
+
+
+def shape_polygons(shapes):
+    """The exact outlines of shapes as lists of relative points (painted cells become their rectangles)."""
+    out = []
+    for s in shapes or []:
+        t = s.get("type")
+        if t == "rect":
+            x1, x2 = sorted((_clamp01(s.get("x1")), _clamp01(s.get("x2"))))
+            y1, y2 = sorted((_clamp01(s.get("y1")), _clamp01(s.get("y2"))))
+            if x2 - x1 > 1e-4 and y2 - y1 > 1e-4:
+                out.append([[x1, y1], [x2, y1], [x2, y2], [x1, y2]])
+        elif t == "poly":
+            pts = [[_clamp01(p[0]), _clamp01(p[1])] for p in (s.get("pts") or []) if isinstance(p, (list, tuple)) and len(p) >= 2]
+            if len(pts) >= 3:
+                out.append(pts)
+        elif t == "cells":
+            rows = [int(v) & FULL_ROW for v in (s.get("rows") or [])][:ROWS]
+            for r in cells_to_rects(rows + [0] * (ROWS - len(rows))):
+                x1, y1, x2, y2 = rect_rel(*r)
+                out.append([[x1, y1], [x2, y1], [x2, y2], [x1, y2]])
+    return out
+
+
 def cell_count(cells):
     return sum(bin(v).count("1") for v in cells)
 
@@ -934,10 +961,15 @@ def design_from_camera(state, encoding):
 
 
 def plan_zones(design, encoding, legacy=False):
+    """mode "watch": the shapes are the armed area. mode "ignore": the shapes are what to leave out (like Frigate's
+    own mask editor); the camera is armed everywhere else and Frigate gets the shapes themselves, exactly as drawn."""
     rounding = "in" if (design.get("rounding") == "in") else "out"
+    mode = "ignore" if design.get("mode") == "ignore" else "watch"
     zones, warnings = [], []
     for z in (design.get("zones") or [])[:MAX_WINDOWS]:
         cells = rasterize(z.get("shapes"), rounding)
+        if mode == "ignore":
+            cells = [FULL_ROW & ~v for v in cells]
         name = re.sub(r"[&=%\r\n]", "", str(z.get("name") or "Region")).strip()[:31] or "Region"
         try:
             sens, thr = int(z.get("sens", 45)), int(z.get("thr", 15))
@@ -962,8 +994,16 @@ def plan_zones(design, encoding, legacy=False):
     for z in zones:
         union = [a | b for a, b in zip(union, z["cells"])]
     outside = [rect_rel(*r) for r in cells_to_rects([FULL_ROW & ~v for v in union])]
-    return {"encoding": encoding, "rounding": rounding, "zones": zones, "windows": windows, "union": union,
-            "outside": outside, "warnings": warnings, "fits": len(windows) <= MAX_WINDOWS,
+    if mode == "ignore":
+        masks = []
+        for z in (design.get("zones") or [])[:MAX_WINDOWS]:
+            masks.extend(shape_polygons(z.get("shapes")))
+        if len(zones) > 1:
+            warnings.append("With shapes marking areas to ignore, keep a single zone: each zone is armed everywhere outside its own shapes.")
+    else:
+        masks = [[[x1, y1], [x2, y1], [x2, y2], [x1, y2]] for x1, y1, x2, y2 in outside]
+    return {"encoding": encoding, "rounding": rounding, "mode": mode, "zones": zones, "windows": windows, "union": union,
+            "outside": outside, "masks": masks, "warnings": warnings, "fits": len(windows) <= MAX_WINDOWS,
             "armed": cell_count(union), "total": COLS * ROWS}
 
 
@@ -1104,7 +1144,8 @@ STORE = Store()
 
 def clean_design(d):
     """Only the fields we know, with sane types; shapes are kept as sent (validated by rasterize)."""
-    out = {"rounding": "in" if d.get("rounding") == "in" else "out", "encoding": d.get("encoding") if d.get("encoding") in ("rect", "cells") else "auto", "zones": []}
+    out = {"rounding": "in" if d.get("rounding") == "in" else "out", "mode": "ignore" if d.get("mode") == "ignore" else "watch",
+           "encoding": d.get("encoding") if d.get("encoding") in ("rect", "cells") else "auto", "zones": []}
     for z in (d.get("zones") or [])[:MAX_WINDOWS]:
         shapes = []
         for s in (z.get("shapes") or [])[:64]:
@@ -1743,7 +1784,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not name:
                     out["frigate"] = {"ok": False, "detail": "no Frigate camera streams from this address; pick one in the Frigate settings of this zone"}
                 else:
-                    polys = [rel_rect_polygon(*r) for r in plan["outside"]]
+                    polys = [poly_coords(p) for p in plan["masks"]]
                     res = fr.set_masks(name, polys, motion=True, objects=bool(fr_cfg.get("objects", True)))
                     res["name"] = name
                     out["frigate"] = res

@@ -182,10 +182,14 @@
     <div class="row"><label>Name</label><input type="text" id="w-name" style="width:150px"></div>
     <div class="row"><label>Sensitivity</label><input type="range" id="w-sens" min="0" max="100"><span class="val" id="w-sens-v"></span></div>
     <div class="row"><label>Threshold</label><input type="range" id="w-thr" min="0" max="100"><span class="val" id="w-thr-v"></span></div>
+    <div class="row"><label>Shapes mark</label>
+      <select id="w-mode"><option value="watch">Areas to watch (zones)</option><option value="ignore">Areas to ignore (masks)</option></select>
+    </div>
+    <div class="tiny" id="w-mode-hint"></div>
     <div class="row"><label>Snap to grid</label>
       <select id="w-round"><option value="out">Outward (arm every touched cell)</option><option value="in">Inward (only cells fully inside)</option></select>
     </div>
-    <div class="tiny">The camera only knows 22 × 18 cells, so shapes are snapped to that grid. Outward catches a little extra around the shape; pick <b>Inward</b> for a zone that borders a road or a neighbour's yard so nothing outside gets armed. The setting applies to all zones of this camera.</div>
+    <div class="tiny" id="w-round-hint">The camera only knows 22 × 18 cells, so shapes are snapped to that grid. Outward catches a little extra around the shape; pick <b>Inward</b> for a zone that borders a road or a neighbour's yard so nothing outside gets armed. The setting applies to all zones of this camera.</div>
     <div class="row"><button class="ghost" id="w-del">Delete zone</button></div>
 
     <h2>Draw</h2>
@@ -618,6 +622,14 @@
   // A zone is a list of shapes (rectangles, polygons, painted cells) in picture-relative coordinates.
   // The server snaps them to the camera's 22 x 18 grid (rounding outward or inward), encodes them for the
   // camera model (rectangle windows on LNB8111, cell masks on LNB9252B) and mirrors the result to Frigate.
+  // Per camera the shapes either ARE the armed area (mode "watch") or are what to leave out (mode "ignore",
+  // like Frigate's mask editor: the camera is armed everywhere else and Frigate gets the shapes as drawn).
+  const MODE_HINT = { watch: 'Draw the places you want motion from. Everything else is masked out of Frigate.',
+                      ignore: 'Draw the places to leave out (sky, the road, a neighbour\'s yard), like Frigate\'s own mask editor. The camera is armed everywhere else, and Frigate gets your shapes as masks exactly as drawn.' };
+  const ROUND_HINT = { watch: 'The camera only knows 22 × 18 cells, so shapes are snapped to that grid. Outward arms a little extra around the shape; pick <b>Inward</b> for a zone that borders a road or a neighbour\'s yard so nothing outside gets armed. The setting applies to all zones of this camera.',
+                       ignore: 'The camera only knows 22 × 18 cells, so the ignored shapes are snapped to that grid. Outward ignores every cell a shape touches (safest next to a road); <b>Inward</b> ignores only cells fully inside a shape. Frigate is not affected: it gets the exact shapes.' };
+  const ROUND_LABELS = { watch: ['Outward (arm every touched cell)', 'Inward (only cells fully inside)'],
+                         ignore: ['Outward (ignore every touched cell)', 'Inward (ignore only cells fully inside)'] };
   const COLORS = ['rgba(255,80,80,A)', 'rgba(80,200,255,A)', 'rgba(120,255,120,A)', 'rgba(255,210,80,A)'];
   const GRID = { cols: 22, rows: 18 };
   let zd = null;                       // zone document from the server: design, plan, camera state
@@ -679,7 +691,7 @@
       b.onclick = () => { if (poly) finishPoly(); cur = i; sel = -1; renderZones(); drawGrid(); };
       box.appendChild(b);
     });
-    if (d.zones.length < 4 && !zd.legacy) {
+    if (d.zones.length < 4 && !zd.legacy && d.mode !== 'ignore') {
       const b = document.createElement('button'); b.textContent = '+'; b.title = 'Add a zone (each has its own sensitivity and threshold)';
       b.onclick = () => { pushUndo(); const z = zone() || { sens: 45, thr: 15 }; d.zones.push({ name: 'Zone ' + (d.zones.length + 1), sens: z.sens, thr: z.thr, shapes: [] }); cur = d.zones.length - 1; sel = -1; renderZones(); schedulePlan(); markDirty(); };
       box.appendChild(b);
@@ -688,6 +700,9 @@
     $('w-name').value = z.name; $('w-name').disabled = !!zd.legacy;
     $('w-sens').value = z.sens; $('w-sens-v').textContent = z.sens;
     $('w-thr').value = z.thr; $('w-thr-v').textContent = z.thr;
+    const mode = d.mode === 'ignore' ? 'ignore' : 'watch';
+    $('w-mode').value = mode; $('w-mode-hint').textContent = MODE_HINT[mode]; $('w-round-hint').innerHTML = ROUND_HINT[mode];
+    [...$('w-round').options].forEach((o, i) => o.textContent = ROUND_LABELS[mode][i]);
     $('w-round').value = d.rounding || 'out';
     $('w-del').disabled = d.zones.length <= 1;
     $('fr-on').checked = d.frigate.enabled; $('fr-obj').checked = d.frigate.objects; $('fr-obj').disabled = !d.frigate.enabled;
@@ -698,6 +713,7 @@
   $('w-sens').oninput = e => { const z = zone(); if (z) { z.sens = +e.target.value; markDirty(); } $('w-sens-v').textContent = e.target.value; };
   $('w-thr').oninput = e => { const z = zone(); if (z) { z.thr = +e.target.value; markDirty(); } $('w-thr-v').textContent = e.target.value; };
   $('w-round').onchange = e => { if (design()) { pushUndo(); design().rounding = e.target.value; schedulePlan(); markDirty(); } };
+  $('w-mode').onchange = e => { if (design()) { pushUndo(); design().mode = e.target.value; renderZones(); schedulePlan(); markDirty(); } };
   $('md-enable').onchange = () => { if (zd) markDirty(); };
   $('w-del').onclick = () => { const d = design(); if (!d || d.zones.length <= 1) return; pushUndo(); d.zones.splice(cur, 1); cur = Math.max(0, cur - 1); sel = -1; renderZones(); schedulePlan(); markDirty(); };
   $('show-all').onchange = drawGrid; $('show-outside').onchange = drawGrid; $('show-rects').onchange = drawGrid;
@@ -931,7 +947,7 @@
     // Frigate masks = everything outside the zones
     if ($('show-outside').checked) {
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
-      plan.outside.forEach(([x1, y1, x2, y2]) => ctx.fillRect(x1 * W, y1 * H, (x2 - x1) * W, (y2 - y1) * H));
+      (plan.masks || []).forEach(pts => { ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x * W, y * H) : ctx.moveTo(x * W, y * H)); ctx.closePath(); ctx.fill(); });
     }
     ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1 / Math.max(1, zoom / 2); ctx.setLineDash([]); ctx.beginPath();
     for (let c = 0; c <= GRID.cols; c++) { ctx.moveTo(c * cw, 0); ctx.lineTo(c * cw, H); }
