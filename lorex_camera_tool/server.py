@@ -101,15 +101,26 @@ def parse_table(text):
 
 
 def _local_subnet():
-    """(interface, ip, prefix) of the default route, or None."""
-    try:
+    """(interface, ip, prefix) of the default route, or None. Works on macOS and Linux."""
+    try:   # macOS
         iface = subprocess.run(["route", "-n", "get", "default"], capture_output=True, text=True, timeout=3).stdout
         iface = re.search(r"interface:\s*(\S+)", iface).group(1)
         out = subprocess.run(["ifconfig", iface], capture_output=True, text=True, timeout=3).stdout
         m = re.search(r"inet (\d+\.\d+\.\d+\.\d+) netmask 0x([0-9a-f]{8})", out)
-        ip, mask = m.group(1), int(m.group(2), 16)
-        prefix = bin(mask).count("1")
-        return iface, ip, prefix
+        return iface, m.group(1), bin(int(m.group(2), 16)).count("1")
+    except Exception:
+        pass
+    try:   # Linux (incl. the Home Assistant add-on container with host networking)
+        out = subprocess.run(["ip", "-4", "route", "show", "default"], capture_output=True, text=True, timeout=3).stdout
+        iface = re.search(r"\bdev\s+(\S+)", out).group(1)
+        out = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", iface], capture_output=True, text=True, timeout=3).stdout
+        m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)/(\d+)", out)
+        return iface, m.group(1), int(m.group(2))
+    except Exception:
+        pass
+    try:   # last resort: the address used to reach the internet, assume a /24
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("1.1.1.1", 80)); ip = s.getsockname()[0]; s.close()
+        return "?", ip, 24
     except Exception:
         return None
 
