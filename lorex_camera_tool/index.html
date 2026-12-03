@@ -350,7 +350,7 @@
     $('devinfo').textContent = c ? `${c.name} · ${c.type || ''} · fw ${c.version || '?'}` : '';
     showEmpty(!c || !c.connected);
     renderQuality();
-    if (changed) { resetZoom(); md = { windows:[], rows:18, cols:22 }; drawGrid(); $('live-btn').classList.add('hidden'); sim = null; $('simcanvas').classList.add('hidden'); $('simbadge').classList.add('hidden'); startStream(); loadMotion(); loadPicture(); }
+    if (changed) { resetZoom(); md = { windows:[], rows:18, cols:22 }; drawGrid(); sim = null; $('simcanvas').classList.add('hidden'); $('simbadge').classList.add('hidden'); showHD(true); loadMotion(); loadPicture(); }
   }
   function showEmpty(on) { $('empty').classList.toggle('hidden', !on); $('stage').classList.toggle('hidden', on); }
 
@@ -422,15 +422,40 @@
     img.src = `api/stream?cam=${encodeURIComponent(curCam)}&t=${Date.now()}`;
     $('badge').textContent = 'connecting…';
   }
-  async function showHD() {
+  // The view starts on a frozen full-resolution frame (sharp, cheap); "Live" switches to video.
+  async function showHD(initial) {
     if (!curCam) return;
     const cam = curCam;
+    if (initial) {
+      // stop any running stream and show the thumbnail as a placeholder while the full-size frame loads
+      streamCam = null; hdMode = true; img.onload = () => layout(); img.onerror = null;
+      const th = $('strip').querySelector(`.cam[data-id="${CSS.escape(cam)}"] img`);
+      img.src = th && th.src ? th.src : 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+      $('live-btn').classList.remove('hidden'); $('hd').classList.add('active'); $('hd').textContent = 'Freeze ↻';
+    }
     $('badge').textContent = 'fetching full-resolution frame…';
-    const p = new Image();
-    p.onload = () => { if (cam !== curCam) return; hdMode = true; img.onload = null; img.src = p.src; layout(); $('badge').textContent = `frozen frame · ${p.naturalWidth}×${p.naturalHeight} · Freeze again to refresh, Live to resume`; $('hd').classList.add('active'); $('hd').textContent = 'Freeze ↻'; $('live-btn').classList.remove('hidden'); };
-    p.onerror = () => { $('badge').textContent = 'could not fetch a full-resolution frame'; };
-    p.src = `api/snapshot?cam=${encodeURIComponent(cam)}&hd=1&t=${Date.now()}`;
+    // Download once as a blob and show that object URL, so the camera is asked exactly one time per frame.
+    for (let tries = 1; tries <= 3; tries++) {
+      try {
+        const r = await fetch(`api/snapshot?cam=${encodeURIComponent(cam)}&hd=1&t=${Date.now()}`);
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const blob = await r.blob();
+        if (cam !== curCam) return;
+        const url = URL.createObjectURL(blob), old = img.src;
+        hdMode = true;
+        img.onload = () => { layout(); $('badge').textContent = `frozen frame · ${img.naturalWidth}×${img.naturalHeight} · Freeze ↻ to refresh, Live for video`; if (old.startsWith('blob:')) URL.revokeObjectURL(old); };
+        img.onerror = () => { $('badge').textContent = 'frame could not be decoded — tap Freeze ↻ to retry'; };
+        img.src = url;
+        $('hd').classList.add('active'); $('hd').textContent = 'Freeze ↻'; $('live-btn').classList.remove('hidden');
+        return;
+      } catch (e) {
+        if (cam !== curCam) return;
+        if (tries < 3) { $('badge').textContent = `camera busy, retrying full-resolution frame (${tries}/3)…`; await sleepMs(1500); }
+        else $('badge').textContent = 'could not fetch a full-resolution frame — tap Freeze ↻ to retry or Live for video';
+      }
+    }
   }
+  const sleepMs = ms => new Promise(r => setTimeout(r, ms));
   $('hd').onclick = showHD;
   $('live-btn').onclick = () => { $('live-btn').classList.add('hidden'); startStream(); };
   function renderQuality() {
@@ -449,10 +474,11 @@
     setTimeout(() => { $('live-btn').classList.add('hidden'); startStream(); }, 1500);
   };
   setInterval(() => { if (img.naturalWidth) layout(); }, 1000);   // keep the grid aligned if the frame size changes
-  // the selected camera's thumbnail follows the live view
+  // the selected camera's thumbnail follows the view (live frames when streaming, the frozen frame otherwise)
   setInterval(() => {
     if (!curCam) return;
     const th = $('strip').querySelector(`.cam[data-id="${CSS.escape(curCam)}"] img`); if (!th) return;
+    if (hdMode) { if (img.src && !img.src.startsWith('data:')) th.src = img.src; return; }
     const p = new Image(); const cam = curCam; p.onload = () => { if (cam === curCam) th.src = p.src; }; p.src = `api/snapshot?cam=${encodeURIComponent(cam)}&t=${Date.now()}`;
   }, 2500);
 
@@ -512,7 +538,7 @@
         const m = await api('api/motion?cam=' + qcam());
         const el = $('motion');
         el.classList.toggle('on', !!m.active);
-        el.textContent = m.active ? 'MOTION' : (m.stream === 'connected' ? 'motion: idle' : 'motion: ' + m.stream);
+        el.textContent = m.active ? 'MOTION' : ((m.stream === 'connected' || m.stream === 'reconnecting' || m.stream === 'connecting') ? 'motion: idle' : 'motion: ' + m.stream);
       } catch {}
     }
     setTimeout(pollMotion, 600);
@@ -843,8 +869,9 @@
   function renderSim() {
     simTimer = null;
     if (!sim) return;
-    fetchSimFrame();
-    const source = (simSrc.naturalWidth && simSrcCam === curCam) ? simSrc : (img.naturalWidth ? img : null);
+    if (!hdMode) fetchSimFrame();
+    // on a frozen frame, simulate on that frame; when live, use the server's latest decoded frame
+    const source = hdMode ? (img.naturalWidth > 1 ? img : null) : ((simSrc.naturalWidth && simSrcCam === curCam) ? simSrc : (img.naturalWidth ? img : null));
     if (source && !$('stage').classList.contains('hidden')) {
       const scale = Math.min(1.5, window.devicePixelRatio || 1);
       const w = Math.max(2, Math.round(fit.w * scale)), h = Math.max(2, Math.round(fit.h * scale));
@@ -868,7 +895,7 @@
         simCtx.putImageData(id, 0, 0);
       } catch (e) { /* image not ready yet */ }
     }
-    simTimer = setTimeout(renderSim, 160);
+    simTimer = setTimeout(renderSim, hdMode ? 500 : 160);   // a frozen frame doesn't change; re-render slowly just to track slider moves
   }
   function unsharp(d, w, h, amount) {
     // out = p + amount * (p - blur3x3(p)) on each channel

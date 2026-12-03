@@ -319,10 +319,36 @@ class FrameSource:
             return self.frame, self.frame_no
 
     def hd_snapshot(self):
-        """A full-resolution still from snapshot.cgi, serialized so the camera only ever sees one at a time."""
+        """A full-resolution still. Best source first:
+        1. the latest frame of a running full-resolution decoder (instant);
+        2. one frame grabbed from the main RTSP stream with ffmpeg (some cameras' snapshot.cgi is only 704x480);
+        3. snapshot.cgi, retried, because Dahua cameras occasionally drop that request."""
+        if self.running and self.mode == "full" and self.frame and time.time() - self.ts < 3:
+            return self.frame
+        if shutil.which("ffmpeg"):
+            host = self.cam.host.split(":")[0]
+            url = (f"rtsp://{urllib.parse.quote(self.cam.user, safe='')}:{urllib.parse.quote(self.cam.password, safe='')}"
+                   f"@{host}:554/cam/realmonitor?channel=1&subtype=0")
+            cmd = [shutil.which("ffmpeg"), "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url,
+                   "-an", "-frames:v", "1", "-q:v", "2", "-f", "image2", "pipe:1"]
+            try:
+                p = subprocess.run(cmd, capture_output=True, timeout=15)
+                if p.returncode == 0 and p.stdout[:2] == b"\xff\xd8":
+                    return p.stdout
+            except Exception:
+                pass
         with self.snap_lock:
-            st, ctype, body = self.cam.client.get("/cgi-bin/snapshot.cgi?channel=1", timeout=10)
-            return body
+            last = None
+            for attempt in range(3):
+                try:
+                    st, ctype, body = self.cam.client.get("/cgi-bin/snapshot.cgi?channel=1", timeout=12)
+                    if body[:2] == b"\xff\xd8":
+                        return body
+                    last = RuntimeError("camera returned something that is not a JPEG")
+                except Exception as e:
+                    last = e
+                time.sleep(0.7)
+            raise last
 
     def _find_mjpeg_subtype(self):
         try:
@@ -527,7 +553,7 @@ class Camera:
         while not stop.is_set():
             try:
                 self.motion["stream"] = "connecting"
-                r = self.client.open("/cgi-bin/eventManager.cgi?action=attach&codes=[VideoMotion,SmartMotionHuman,SmartMotionVehicle]&heartbeat=5", timeout=20)
+                r = self.client.open("/cgi-bin/eventManager.cgi?action=attach&codes=[VideoMotion,SmartMotionHuman,SmartMotionVehicle]&heartbeat=5", timeout=90)
                 self.motion["stream"] = "connected"
                 buf = b""
                 while not stop.is_set():
@@ -546,6 +572,10 @@ class Camera:
                             elif m.group(2) == "Stop":
                                 self.motion.update(active=False, last_stop=now)
                 r.close()
+            except socket.timeout:
+                # older firmware sends no heartbeat; a quiet stream simply times out and we reconnect
+                self.motion["stream"] = "reconnecting"
+                stop.wait(1)
             except Exception as e:
                 self.motion["stream"] = f"error: {e.__class__.__name__}"
                 stop.wait(5)

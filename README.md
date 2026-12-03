@@ -10,12 +10,13 @@ window.
   find them), tick the ones you want, enter the shared admin password once, "Add selected".
   Cameras with a different password can be added afterwards on their own. Addresses can also be
   typed in by hand.
-- **Live view**: the server keeps one video connection per camera and fans it out to every
-  viewer. By default (**Full res**) it decodes each camera's main stream with ffmpeg at full
-  resolution, about 6 fps. Click the button to switch a camera to **Fast** (low-res substream,
-  less CPU); the choice is remembered per camera. Scroll or pinch to zoom up to 10×, two-finger
-  scroll or Space+drag to pan, ⟲ to reset. **Freeze** holds a full-resolution still for precise
-  zone work; **Live** resumes video.
+- **View**: each camera opens on a **frozen full-resolution frame** (sharp and cheap); **Freeze ↻**
+  grabs a fresh one, **Live** switches to video. For video the server keeps one connection per
+  camera and fans it out to every viewer: **Full res** decodes the main stream with ffmpeg at
+  about 6 fps, **Fast** uses the low-res substream; the choice is remembered per camera. Scroll
+  or pinch to zoom up to 10×, two-finger scroll or Space+drag to pan, ⟲ to reset. Full-resolution
+  stills come from a running decoder when there is one, otherwise from a single ffmpeg grab of the
+  main stream (the LNB9252B's own snapshot endpoint is only 704×480).
 - **Add cameras** finds cameras three ways: Dahua's own discovery broadcast, ONVIF discovery, and
   a sweep of the local /24 for hosts with web + RTSP ports, then asks each directly for its model
   and firmware. Older Lorex firmware (2017, 2.400.x) that ignores the broadcast and uses HTTP
