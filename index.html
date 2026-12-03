@@ -27,8 +27,13 @@
   nav .cam .dot { position:absolute; top:6px; right:6px; width:10px; height:10px; border-radius:50%; background:#444; box-shadow:0 0 0 2px rgba(0,0,0,.5); }
   nav .cam .dot.on { background:var(--bad); box-shadow:0 0 8px var(--bad); }
   nav .cam .dot.err { background:var(--warn); }
-  nav .cam .x { position:absolute; top:4px; left:4px; background:rgba(0,0,0,.6); color:#fff; border:none; border-radius:4px; font-size:11px; padding:1px 5px; cursor:pointer; display:none; }
-  nav .cam:hover .x { display:block; }
+  nav .cam .x, nav .cam .rn { position:absolute; top:4px; background:rgba(0,0,0,.65); color:#fff; border:none; border-radius:4px; font-size:12px; padding:2px 7px; cursor:pointer; display:none; }
+  nav .cam .x { left:4px; }
+  nav .cam .rn { left:34px; }
+  nav .cam:hover .x, nav .cam:hover .rn { display:block; }
+  @media (hover: none) { nav .cam .rn { display:block; } }
+  #dlg .box { width:360px; }
+  @media (max-width: 900px) { #dlg { align-items:center; padding:16px; } #dlg .box { width:100%; border-radius:10px; } }
   nav .add { border:1px dashed var(--line); border-radius:8px; padding:10px; text-align:center; color:var(--muted); cursor:pointer; background:none; }
   nav .add:hover { color:var(--text); border-color:var(--muted); }
 
@@ -103,7 +108,7 @@
     nav .cam { flex:0 0 96px; width:96px; scroll-snap-align:start; }
     nav .cam .nm { font-size:10px; padding:2px 4px; }
     nav .cam .sub { display:none; }
-    nav .cam .x { font-size:12px; padding:2px 7px; }
+    nav .cam .x, nav .cam .rn { display:block; font-size:12px; padding:2px 7px; }
     nav .add { flex:0 0 84px; font-size:12px; padding:6px; align-self:center; }
     .view { position:sticky; top:var(--navh, 84px); z-index:2; flex:0 0 auto; width:100%; aspect-ratio:16/9; border-radius:0; background:#000; }
     .view .badge, .view .motion { font-size:11px; padding:3px 6px; }
@@ -217,6 +222,18 @@
   </aside>
 </main>
 
+<div id="dlg" class="modal hidden">
+  <div class="box" style="width:360px; max-height:none">
+    <h3 id="dlg-title"></h3>
+    <div class="tiny" id="dlg-text"></div>
+    <input type="text" id="dlg-input" class="hidden" style="width:100%">
+    <div class="row" style="margin:4px 0 0; justify-content:flex-end">
+      <button class="ghost" id="dlg-cancel">Cancel</button>
+      <button class="primary" id="dlg-ok">OK</button>
+    </div>
+  </div>
+</div>
+
 <div id="addmodal" class="modal hidden">
   <div class="box">
     <h3>Add cameras</h3>
@@ -282,10 +299,11 @@
       let el = existing[c.id];
       if (!el) {
         el = document.createElement('div'); el.className = 'cam'; el.dataset.id = c.id;
-        el.innerHTML = `<button class="x" title="Remove camera">✕</button><img><span class="dot"></span><div class="nm"></div><div class="sub"></div>`;
-        el.onclick = e => { if (e.target.classList.contains('x')) return; selectCamera(c.id); };
-        el.querySelector('.x').onclick = async () => { if (confirm(`Remove ${c.name} from this tool? (The camera itself is not changed.)`)) { await post('api/cameras/remove', { host:c.id }); } };
-        el.querySelector('.nm').ondblclick = async () => { const n = prompt('Camera name', c.name); if (n) await post('api/cameras/rename', { host:c.id, name:n }); };
+        el.innerHTML = `<button class="x" title="Remove camera">✕</button><button class="rn" title="Rename camera">✎</button><img><span class="dot"></span><div class="nm"></div><div class="sub"></div>`;
+        el.onclick = e => { if (e.target.classList.contains('x') || e.target.classList.contains('rn')) return; selectCamera(c.id); };
+        el.querySelector('.x').onclick = async (e) => { e.stopPropagation(); const cur = cameras.find(x => x.id === c.id) || c; if (await dialog({ title: 'Remove camera', text: `Remove "${cur.name}" from this tool? The camera itself is not changed.`, ok: 'Remove' })) { await post('api/cameras/remove', { host:c.id }); } };
+        el.querySelector('.rn').onclick = (e) => { e.stopPropagation(); renameCamera(c.id); };
+        el.querySelector('.nm').ondblclick = () => renameCamera(c.id);
       }
       el.classList.toggle('active', c.id === curCam);
       el.querySelector('.nm').textContent = c.name;
@@ -294,6 +312,26 @@
       strip.appendChild(el);
     });
     const add = document.createElement('button'); add.className = 'add'; add.textContent = '+ Add cameras'; add.onclick = openAdd; strip.appendChild(add);
+    const cc = cameras.find(x => x.id === curCam);
+    if (cc) $('devinfo').textContent = `${cc.name} · ${cc.type || ''} · fw ${cc.version || '?'}`;
+  }
+  async function renameCamera(id) {
+    const c = cameras.find(x => x.id === id); if (!c) return;
+    const name = await dialog({ title: 'Rename camera', text: `${c.type || ''} at ${c.host}`, input: c.name, ok: 'Save' });
+    if (name && name.trim() && name.trim() !== c.name) { await post('api/cameras/rename', { host: id, name: name.trim() }); c.name = name.trim(); renderStrip(); if (id === curCam) selectCamera(id); }
+  }
+  // small in-page dialog (browser prompt/confirm boxes don't show reliably inside the Home Assistant apps)
+  function dialog({ title, text = '', input = null, ok = 'OK' }) {
+    return new Promise(resolve => {
+      $('dlg-title').textContent = title; $('dlg-text').textContent = text; $('dlg-ok').textContent = ok;
+      const inp = $('dlg-input'); inp.classList.toggle('hidden', input === null); inp.value = input || '';
+      $('dlg').classList.remove('hidden');
+      const done = v => { $('dlg').classList.add('hidden'); $('dlg-ok').onclick = $('dlg-cancel').onclick = inp.onkeydown = null; resolve(v); };
+      $('dlg-ok').onclick = () => done(input === null ? true : inp.value);
+      $('dlg-cancel').onclick = () => done(input === null ? false : null);
+      inp.onkeydown = e => { if (e.key === 'Enter') $('dlg-ok').click(); if (e.key === 'Escape') $('dlg-cancel').click(); };
+      if (input !== null) setTimeout(() => { inp.focus(); inp.select(); }, 50);
+    });
   }
   // thumbnails: refresh non-selected cameras every ~2.5 s
   function thumbTick() {
@@ -932,7 +970,7 @@
     } catch (e) { setMsg($('pic-msg'), e.message, 'bad'); }
   }
   $('profile').onchange = async () => {
-    if (pendingCount(picPending)) { if (!confirm('Switching the profile target reverts your unkept picture changes. Continue?')) { $('profile').value = $('profile').dataset.prev || 'all'; return; } await revertPreview(curCam, picCfg); }
+    if (pendingCount(picPending)) { if (!await dialog({ title: 'Discard picture changes?', text: 'Switching the profile target drops your unsent picture changes.', ok: 'Discard' })) { $('profile').value = $('profile').dataset.prev || 'all'; return; } await revertPreview(curCam, picCfg); }
     $('profile').dataset.prev = $('profile').value; picPending[curCam] = {}; renderPicture(); applySim();
   };
   $('pic-reload').onclick = async () => { await revertPreview(curCam, picCfg).catch(() => {}); picPending[curCam] = {}; loadPicture(); };

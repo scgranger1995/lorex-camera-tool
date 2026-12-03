@@ -5,7 +5,7 @@ the parts of the cameras' own web pages that need the dead browser plugin. All c
 window.
 
 - **Camera strip** on the left with live thumbnails, a motion dot per camera, click to switch.
-  Double-click a name to rename, hover and hit ✕ to remove from the tool.
+  Hover (or on a phone, always) shows ✎ to rename and ✕ to remove from the tool; double-clicking a name also renames.
 - **Add cameras**: "Scan network" finds every Lorex/Dahua camera on the LAN (no login needed to
   find them), tick the ones you want, enter the shared admin password once, "Add selected".
   Cameras with a different password can be added afterwards on their own. Addresses can also be

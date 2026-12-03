@@ -1,3 +1,6 @@
+## 1.0.3
+- Rename button on each camera (works on phones); in-page dialogs instead of browser prompt boxes, which the Home Assistant apps do not show reliably.
+
 ## 1.0.2
 - Phone layout for the Home Assistant companion app: horizontal camera strip, pinned video, touch painting, pinch-zoom and two-finger pan, larger controls.
 
