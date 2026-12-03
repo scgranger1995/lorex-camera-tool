@@ -1,3 +1,6 @@
+## 1.1.1
+- Finds the Frigate add-on from the host network: asks the Supervisor's DNS for the Frigate container address (the host resolver does not know add-on names). Accepts Frigate's plain-text version answer.
+
 ## 1.1.0
 - Motion zones redone as a shape editor: rectangles with resize handles, polygons with draggable corners, painted cells, undo/redo, up to four zones per camera, "Copy to…" other cameras.
 - Fixes zones not applying: the 2017/2018 LNB8111 firmware ignores cell masks and needs rectangle windows (now written, with the exact rectangles shown dashed), the LNB9252B needs its cell masks mirrored (bit 21 = leftmost column); requests are split under the older firmware's ~1000-character limit. After sending, the camera is read back and the result verified.

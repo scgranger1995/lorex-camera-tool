@@ -1145,6 +1145,52 @@ def _supervisor_addon_ip(slug):
     return None
 
 
+def _dns_a(name, server="172.30.32.3", timeout=1.5):
+    """Tiny DNS A lookup against a chosen server (the standard library cannot pick one). The Supervisor's DNS at
+    172.30.32.3 knows the other add-ons' container names; the host's resolver, which a host-network add-on uses, does not."""
+    tid = os.urandom(2)
+    q = tid + b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"
+    for part in name.strip(".").split("."):
+        q += bytes([len(part)]) + part.encode()
+    q += b"\x00\x00\x01\x00\x01"
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(timeout)
+    try:
+        sock.sendto(q, (server, 53))
+        data, _ = sock.recvfrom(512)
+    except OSError:
+        return None
+    finally:
+        sock.close()
+    if len(data) < 12 or data[:2] != tid or (data[3] & 0x0F) != 0:
+        return None
+
+    def skip_name(i):
+        while i < len(data):
+            n = data[i]
+            if n == 0:
+                return i + 1
+            if n & 0xC0 == 0xC0:
+                return i + 2
+            i += n + 1
+        return i
+    try:
+        qd, an = struct.unpack(">HH", data[4:8])
+        i = 12
+        for _ in range(qd):
+            i = skip_name(i) + 4
+        for _ in range(an):
+            i = skip_name(i)
+            typ, _cls, _ttl, rdl = struct.unpack(">HHIH", data[i:i + 10])
+            i += 10
+            if typ == 1 and rdl == 4:
+                return ".".join(str(b) for b in data[i:i + 4])
+            i += rdl
+    except (struct.error, IndexError):
+        pass
+    return None
+
+
 class Frigate:
     """Minimal client for Frigate's HTTP API: camera lookup by stream address and mask updates through /api/config/set."""
     DEFAULT_URLS = ("http://ccab4aaf-frigate:5000", "http://127.0.0.1:5000")
@@ -1168,9 +1214,9 @@ class Frigate:
         if time.time() - cls._cache["miss"] < 60:     # nothing answered a minute ago; do not stall every request on DNS again
             raise urllib.error.URLError("no Frigate found at the usual addresses; set its address in the Frigate settings")
         candidates = [u for u in (os.environ.get("FRIGATE_URL"),) if u]
-        ip = _supervisor_addon_ip("ccab4aaf_frigate")
-        if ip:
-            candidates.append(f"http://{ip}:5000")
+        for ip in (_supervisor_addon_ip("ccab4aaf_frigate"), _dns_a("ccab4aaf-frigate")):
+            if ip and f"http://{ip}:5000" not in candidates:
+                candidates.append(f"http://{ip}:5000")
         candidates += list(cls.DEFAULT_URLS)
         for u in candidates:
             try:
@@ -1215,7 +1261,10 @@ class Frigate:
         st, body = self._request("GET", path)
         if st != 200:
             raise ValueError(f"Frigate answered HTTP {st} for {path}")
-        return json.loads(body or b"null")
+        try:
+            return json.loads(body or b"null")
+        except ValueError:                       # /api/version answers plain text
+            return body.decode(errors="replace").strip()
 
     def config(self, refresh=False):
         if self._config is None or refresh:
