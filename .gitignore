@@ -1,0 +1,4 @@
+server.log
+flash.log
+__pycache__/
+.DS_Store

@@ -1,0 +1,932 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lorex Camera Tool</title>
+<style>
+  :root { --bg:#111418; --panel:#1b2027; --line:#2b323c; --text:#e6e9ee; --muted:#8a94a3; --accent:#4da3ff; --ok:#3ccf6a; --warn:#ffb545; --bad:#ff5c5c; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; font:14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background:var(--bg); color:var(--text); overflow:hidden; }
+  header { display:flex; align-items:center; gap:14px; padding:8px 14px; background:var(--panel); border-bottom:1px solid var(--line); height:50px; }
+  header h1 { font-size:16px; margin:0; font-weight:600; white-space:nowrap; }
+  header .dev { color:var(--muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  header .spacer { flex:1; }
+  .tabs button { background:none; border:1px solid var(--line); color:var(--text); padding:6px 14px; border-radius:6px; cursor:pointer; margin-left:6px; }
+  .tabs button.active { background:var(--accent); border-color:var(--accent); color:#000; font-weight:600; }
+  main { display:grid; grid-template-columns: 190px 1fr 340px; gap:12px; padding:12px; height:calc(100% - 50px); }
+
+  /* camera strip */
+  nav { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px; overflow:auto; display:flex; flex-direction:column; gap:8px; }
+  nav .cam { border:2px solid transparent; border-radius:8px; background:#0f1317; cursor:pointer; overflow:hidden; position:relative; flex:0 0 auto; }
+  nav .cam.active { border-color:var(--accent); }
+  nav .cam img { width:100%; aspect-ratio:16/9; object-fit:cover; display:block; background:#000; }
+  nav .cam .nm { padding:5px 7px; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  nav .cam .sub { padding:0 7px 5px; font-size:10px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  nav .cam .dot { position:absolute; top:6px; right:6px; width:10px; height:10px; border-radius:50%; background:#444; box-shadow:0 0 0 2px rgba(0,0,0,.5); }
+  nav .cam .dot.on { background:var(--bad); box-shadow:0 0 8px var(--bad); }
+  nav .cam .dot.err { background:var(--warn); }
+  nav .cam .x { position:absolute; top:4px; left:4px; background:rgba(0,0,0,.6); color:#fff; border:none; border-radius:4px; font-size:11px; padding:1px 5px; cursor:pointer; display:none; }
+  nav .cam:hover .x { display:block; }
+  nav .add { border:1px dashed var(--line); border-radius:8px; padding:10px; text-align:center; color:var(--muted); cursor:pointer; background:none; }
+  nav .add:hover { color:var(--text); border-color:var(--muted); }
+
+  /* live view with zoom */
+  .view { position:relative; background:#000; border-radius:8px; overflow:hidden; }
+  .stage { position:absolute; transform-origin:0 0; will-change:transform; }
+  .stage img { display:block; width:100%; height:100%; }
+  .stage canvas { position:absolute; left:0; top:0; width:100%; height:100%; cursor:crosshair; touch-action:none; }
+  .stage #simcanvas { pointer-events:none; cursor:default; }
+  .view.panmode .stage canvas, .view.panning .stage canvas { cursor:grab; }
+  .view.panning .stage canvas { cursor:grabbing; }
+  .view .badge { position:absolute; left:10px; top:10px; padding:4px 8px; border-radius:6px; font-size:12px; background:rgba(0,0,0,.6); color:var(--muted); pointer-events:none; }
+  .view .simbadge { top:36px; background:rgba(255,181,69,.9); color:#000; font-weight:600; }
+  .pend .nosim { color:var(--warn); }
+  .view .motion { position:absolute; right:10px; top:10px; padding:4px 10px; border-radius:6px; font-size:12px; font-weight:600; background:rgba(0,0,0,.6); color:var(--muted); pointer-events:none; }
+  .view .motion.on { background:var(--bad); color:#fff; }
+  .zoombar { position:absolute; right:10px; bottom:10px; display:flex; gap:4px; background:rgba(0,0,0,.6); border-radius:6px; padding:4px; }
+  .zoombar button { background:#222; color:#fff; border:none; border-radius:4px; width:28px; height:26px; cursor:pointer; font-size:15px; }
+  .zoombar button.wide { width:auto; padding:0 10px; font-size:12px; margin-right:6px; }
+  .zoombar button.active { background:var(--accent); color:#000; }
+  .zoombar span { color:#ddd; font-size:12px; line-height:26px; padding:0 6px; min-width:44px; text-align:center; }
+  .view .empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--muted); }
+
+  aside { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px; overflow:auto; }
+  aside h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:14px 0 8px; }
+  aside h2:first-child { margin-top:0; }
+  .row { display:flex; align-items:center; gap:8px; margin:8px 0; border-left:3px solid transparent; padding-left:6px; margin-left:-9px; }
+  .row.changed { border-left-color:var(--warn); }
+  .row.changed label::after { content:' •'; color:var(--warn); }
+  .pend { display:flex; justify-content:space-between; gap:8px; padding:2px 0; border-bottom:1px solid var(--line); }
+  .pend b { font-weight:500; color:var(--text); }
+  .row label { flex:1; color:var(--text); }
+  .row .val { width:38px; text-align:right; color:var(--muted); font-variant-numeric:tabular-nums; }
+  input[type=range] { flex:2; accent-color:var(--accent); }
+  select, input[type=text], input[type=password], input[type=number] { background:#0f1317; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  select { min-width:120px; }
+  button.primary { background:var(--accent); color:#000; border:none; padding:8px 14px; border-radius:6px; font-weight:600; cursor:pointer; }
+  button.ghost { background:none; color:var(--text); border:1px solid var(--line); padding:7px 12px; border-radius:6px; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  .win { display:flex; gap:6px; flex-wrap:wrap; }
+  .win button { flex:1; min-width:64px; border:2px solid transparent; border-radius:6px; padding:6px; background:#0f1317; color:var(--text); cursor:pointer; }
+  .win button.active { border-color:#fff; }
+  .hint { color:var(--muted); font-size:12px; }
+  .msg { margin-top:10px; font-size:12px; min-height:16px; }
+  .msg.ok { color:var(--ok); } .msg.bad { color:var(--bad); } .msg.warn { color:var(--warn); }
+  .modal { position:fixed; inset:0; background:rgba(0,0,0,.75); display:flex; align-items:center; justify-content:center; z-index:10; }
+  .modal .box { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:20px; width:680px; max-height:90vh; overflow:auto; display:flex; flex-direction:column; gap:10px; }
+  .modal h3 { margin:0; }
+  .modal table { width:100%; border-collapse:collapse; font-size:13px; }
+  .modal td, .modal th { padding:6px 6px; border-bottom:1px solid var(--line); text-align:left; }
+  .modal th { color:var(--muted); font-weight:500; font-size:12px; }
+  .modal .creds { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .modal .creds label { font-size:12px; color:var(--muted); display:flex; flex-direction:column; gap:3px; }
+  .modal .creds input { width:100%; }
+  .toggle { display:flex; align-items:center; gap:8px; }
+  .hidden { display:none !important; }
+  .tiny { font-size:11px; color:var(--muted); }
+  kbd { background:#0f1317; border:1px solid var(--line); border-radius:3px; padding:0 4px; font-size:11px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Lorex Camera Tool</h1>
+  <span class="dev" id="devinfo"></span>
+  <span class="spacer"></span>
+  <span class="tabs">
+    <button id="tab-motion" class="active">Motion</button>
+    <button id="tab-picture">Picture</button>
+  </span>
+</header>
+
+<main>
+  <nav id="strip"></nav>
+
+  <div class="view" id="view">
+    <div class="stage" id="stage">
+      <img id="live" alt="">
+      <canvas id="simcanvas" class="hidden"></canvas>
+      <canvas id="grid"></canvas>
+    </div>
+    <span class="badge" id="badge"></span>
+    <span class="badge simbadge hidden" id="simbadge">simulated preview — approximate, not sent to the camera</span>
+    <span class="motion" id="motion"></span>
+    <div class="zoombar">
+      <button id="quality" class="wide" title="Full: decode the main stream at full resolution. Fast: low-res substream, less CPU.">Full res</button>
+      <button id="live-btn" class="hidden wide" title="Back to live video">Live</button>
+      <button id="hd" class="wide" title="Freeze a full-resolution frame for precise zone painting">Freeze</button>
+      <button id="z-out" title="Zoom out">−</button>
+      <span id="z-val">100%</span>
+      <button id="z-in" title="Zoom in">+</button>
+      <button id="z-reset" title="Reset zoom">⟲</button>
+    </div>
+    <div class="empty" id="empty">No camera selected</div>
+  </div>
+
+  <aside id="panel-motion">
+    <h2>Motion detection</h2>
+    <div class="row toggle"><input type="checkbox" id="md-enable"><label for="md-enable">Enabled</label></div>
+    <div class="hint">Click or drag on the picture to paint cells for the selected region. Hold <kbd>Alt</kbd>/<kbd>Option</kbd> to erase. Scroll or pinch to zoom, two-finger scroll or <kbd>Space</kbd>+drag to pan.</div>
+
+    <h2>Region</h2>
+    <div class="win" id="windows"></div>
+    <div class="row"><label>Name</label><input type="text" id="w-name" style="width:150px"></div>
+    <div class="row"><label>Sensitivity</label><input type="range" id="w-sens" min="0" max="100"><span class="val" id="w-sens-v"></span></div>
+    <div class="row"><label>Threshold</label><input type="range" id="w-thr" min="0" max="100"><span class="val" id="w-thr-v"></span></div>
+    <div class="row">
+      <button class="ghost" id="w-fill">Fill</button>
+      <button class="ghost" id="w-clear">Clear</button>
+      <button class="ghost" id="w-invert">Invert</button>
+    </div>
+    <div class="row toggle"><input type="checkbox" id="show-all" checked><label for="show-all">Show other regions faintly</label></div>
+
+    <h2>Save</h2>
+    <div class="row">
+      <button class="primary" id="md-save">Send to camera</button>
+      <button class="ghost" id="md-reload">Reload</button>
+    </div>
+    <div class="msg" id="md-msg"></div>
+    <div class="tiny" id="md-grid"></div>
+
+    <div id="smart-box"></div>
+    <div class="tiny" style="margin-top:10px">The red MOTION flag (and the dot on each thumbnail) lights when that camera reports a motion event, so you can walk the scene and confirm the zones fire.</div>
+  </aside>
+
+  <aside id="panel-picture" class="hidden">
+    <h2>Profile</h2>
+    <div class="row"><label>Apply changes to</label>
+      <select id="profile"><option value="all">All profiles</option><option value="0">Day only (0)</option><option value="1">Night only (1)</option><option value="2">Normal only (2)</option></select>
+    </div>
+    <div class="tiny" id="profile-note">These cameras keep separate Day and Night picture profiles and switch between them automatically. "All profiles" writes your change to every profile, so what you see always reflects what you changed.</div>
+    <div class="row"><label>Preview</label>
+      <select id="previewmode">
+        <option value="software">In software (nothing sent)</option>
+        <option value="camera">On the camera (Keep / Revert)</option>
+        <option value="none">None</option>
+      </select>
+    </div>
+    <div class="tiny" id="preview-note">In software: the live picture in this window is adjusted locally to approximate your change; the camera is untouched until you press <b>Send</b>. The camera's own processing will differ a little, and some settings (exposure, backlight, day/night, noise reduction, modes) can't be simulated and are marked. On the camera: each adjustment is applied immediately; <b>Keep</b> makes it permanent, <b>Revert</b> restores the previous values.</div>
+    <div id="pic-controls"></div>
+    <h2>Send</h2>
+    <div id="pic-pending" class="tiny"></div>
+    <div class="row">
+      <button class="primary" id="pic-send" disabled>Send changes</button>
+      <button class="ghost" id="pic-discard" disabled>Discard</button>
+      <button class="ghost" id="pic-reload">Reload</button>
+    </div>
+    <div class="msg" id="pic-msg"></div>
+    <div class="tiny">Nothing is written to the camera until you press Send. Changed controls are highlighted and listed above with their old and new values.</div>
+  </aside>
+</main>
+
+<div id="addmodal" class="modal hidden">
+  <div class="box">
+    <h3>Add cameras</h3>
+    <div class="row" style="margin:0">
+      <button class="ghost" id="d-scan">Scan network</button>
+      <span class="tiny" id="d-status"></span>
+    </div>
+    <table>
+      <thead><tr><th></th><th>Address</th><th>Model</th><th>Firmware</th><th>Found by</th><th>Name</th></tr></thead>
+      <tbody id="d-rows"></tbody>
+    </table>
+    <div class="row" style="margin:0">
+      <input type="text" id="d-manual" placeholder="Add by address, e.g. 10.27.27.50" style="flex:1">
+      <button class="ghost" id="d-manual-add">Add row</button>
+    </div>
+    <div class="creds">
+      <label>Username (all selected)<input type="text" id="d-user" value="admin"></label>
+      <label>Password (all selected)<input type="password" id="d-pass"></label>
+    </div>
+    <div class="tiny">Cameras that share the password get added together. If one needs a different password, add it on its own afterwards.</div>
+    <div class="row toggle" style="margin:0"><input type="checkbox" id="d-remember" checked><label for="d-remember">Remember on this Mac</label></div>
+    <div class="row" style="margin:0; justify-content:flex-end">
+      <button class="ghost" id="d-cancel">Close</button>
+      <button class="primary" id="d-add">Add selected</button>
+    </div>
+    <div class="msg" id="d-msg"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const api = async (path, opts) => {
+    const r = await fetch(path, opts);
+    let d = null; try { d = await r.json(); } catch {}
+    if (!r.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
+    return d;
+  };
+  const post = (path, body) => api(path, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+  const setMsg = (el, text, cls) => { el.textContent = text; el.className = 'msg ' + (cls||''); };
+  const qcam = () => encodeURIComponent(curCam || '');
+
+  let cameras = [], curCam = null;
+
+  // ============================================================ camera strip / status
+  async function refreshStatus() {
+    try {
+      const s = await api('api/status');
+      cameras = s.cameras;
+      if (!curCam || !cameras.some(c => c.id === curCam)) {
+        const first = cameras.find(c => c.connected) || cameras[0];
+        if (first) selectCamera(first.id); else { curCam = null; renderStrip(); showEmpty(true); }
+      } else renderStrip();
+      if (!cameras.length && $('addmodal').classList.contains('hidden') && !refreshStatus.shownModal) { refreshStatus.shownModal = true; openAdd(); }
+    } catch {}
+    setTimeout(refreshStatus, 1000);
+  }
+  function renderStrip() {
+    const strip = $('strip');
+    const existing = {}; [...strip.querySelectorAll('.cam')].forEach(el => existing[el.dataset.id] = el);
+    strip.innerHTML = '';
+    cameras.forEach(c => {
+      let el = existing[c.id];
+      if (!el) {
+        el = document.createElement('div'); el.className = 'cam'; el.dataset.id = c.id;
+        el.innerHTML = `<button class="x" title="Remove camera">✕</button><img><span class="dot"></span><div class="nm"></div><div class="sub"></div>`;
+        el.onclick = e => { if (e.target.classList.contains('x')) return; selectCamera(c.id); };
+        el.querySelector('.x').onclick = async () => { if (confirm(`Remove ${c.name} from this tool? (The camera itself is not changed.)`)) { await post('api/cameras/remove', { host:c.id }); } };
+        el.querySelector('.nm').ondblclick = async () => { const n = prompt('Camera name', c.name); if (n) await post('api/cameras/rename', { host:c.id, name:n }); };
+      }
+      el.classList.toggle('active', c.id === curCam);
+      el.querySelector('.nm').textContent = c.name;
+      el.querySelector('.sub').textContent = c.connected ? `${c.type || ''} · ${c.host}` : (c.error || 'connecting…');
+      const dot = el.querySelector('.dot'); dot.className = 'dot' + (c.error ? ' err' : (c.motion && c.motion.active ? ' on' : ''));
+      strip.appendChild(el);
+    });
+    const add = document.createElement('button'); add.className = 'add'; add.textContent = '+ Add cameras'; add.onclick = openAdd; strip.appendChild(add);
+  }
+  // thumbnails: refresh non-selected cameras every ~2.5 s
+  function thumbTick() {
+    cameras.forEach(c => {
+      if (!c.connected || c.id === curCam) return;
+      const el = $('strip').querySelector(`.cam[data-id="${CSS.escape(c.id)}"] img`); if (!el) return;
+      const p = new Image(); p.onload = () => { el.src = p.src; }; p.src = `api/snapshot?cam=${encodeURIComponent(c.id)}&t=${Date.now()}`;
+    });
+    setTimeout(thumbTick, 2500);
+  }
+
+  function selectCamera(id) {
+    const changed = id !== curCam;
+    curCam = id; renderStrip();
+    const c = cameras.find(x => x.id === id);
+    $('devinfo').textContent = c ? `${c.name} · ${c.type || ''} · fw ${c.version || '?'}` : '';
+    showEmpty(!c || !c.connected);
+    renderQuality();
+    if (changed) { resetZoom(); md = { windows:[], rows:18, cols:22 }; drawGrid(); $('live-btn').classList.add('hidden'); sim = null; $('simcanvas').classList.add('hidden'); $('simbadge').classList.add('hidden'); startStream(); loadMotion(); loadPicture(); }
+  }
+  function showEmpty(on) { $('empty').classList.toggle('hidden', !on); $('stage').classList.toggle('hidden', on); }
+
+  // ============================================================ add-cameras modal
+  function openAdd() { $('addmodal').classList.remove('hidden'); setMsg($('d-msg'), ''); if (!$('d-rows').children.length) scan(); }
+  $('d-cancel').onclick = () => $('addmodal').classList.add('hidden');
+  $('d-scan').onclick = scan;
+  async function scan() {
+    $('d-status').textContent = 'scanning…'; $('d-scan').disabled = true;
+    try {
+      const r = await api('api/discover');
+      $('d-rows').innerHTML = '';
+      r.devices.forEach(d => addRow(d.ip, d.type || '', (d.version || '').split(',')[0], d.added, d.api, (d.via || []).join('+')));
+      const cams = r.devices.filter(d => d.api === 'dahua').length;
+      $('d-status').textContent = `${cams} camera${cams === 1 ? '' : 's'} found (${r.devices.length} device${r.devices.length === 1 ? '' : 's'} answered)`;
+    } catch (e) { $('d-status').textContent = e.message; }
+    $('d-scan').disabled = false;
+  }
+  function addRow(ip, type, version, added, api, via) {
+    const tr = document.createElement('tr');
+    const supported = !api || api === 'dahua';
+    tr.innerHTML = `<td><input type="checkbox" ${added || !supported ? '' : 'checked'}></td><td>${ip}</td><td>${type || (supported ? '' : '<span class="tiny">not a Lorex/Dahua camera</span>')}</td><td class="tiny">${version}</td><td class="tiny">${via || 'manual'}</td><td><input type="text" style="width:120px" placeholder="${type ? type + ' ' + ip.split('.').pop() : ip}"></td>`;
+    if (added) { tr.style.opacity = .55; tr.title = 'already added'; }
+    if (!supported) { tr.style.opacity = .45; tr.title = 'answers on camera ports but not with the Lorex/Dahua API'; }
+    tr.dataset.ip = ip; $('d-rows').appendChild(tr);
+  }
+  $('d-manual-add').onclick = () => { const v = $('d-manual').value.trim(); if (v) { addRow(v, '', '', false, null, ''); $('d-manual').value = ''; } };
+  $('d-add').onclick = async () => {
+    const rows = [...$('d-rows').children].filter(tr => tr.querySelector('input[type=checkbox]').checked);
+    if (!rows.length) return setMsg($('d-msg'), 'Nothing selected', 'warn');
+    const cams = rows.map(tr => ({ host: tr.dataset.ip, name: tr.querySelector('input[type=text]').value.trim() || null }));
+    setMsg($('d-msg'), `connecting to ${cams.length} camera${cams.length > 1 ? 's' : ''}…`, 'warn'); $('d-add').disabled = true;
+    try {
+      const r = await post('api/cameras/add', { cameras: cams, user: $('d-user').value, password: $('d-pass').value, remember: $('d-remember').checked });
+      const bad = r.results.filter(x => !x.connected);
+      if (bad.length) setMsg($('d-msg'), `Failed: ${bad.map(b => `${b.host} (${b.error})`).join(', ')}`, 'bad');
+      else { setMsg($('d-msg'), 'All added ✓', 'ok'); setTimeout(() => $('addmodal').classList.add('hidden'), 600); }
+      r.results.filter(x => x.connected).forEach(x => { const tr = [...$('d-rows').children].find(t => t.dataset.ip === x.host); if (tr) { tr.style.opacity = .55; tr.querySelector('input[type=checkbox]').checked = false; } });
+    } catch (e) { setMsg($('d-msg'), e.message, 'bad'); }
+    $('d-add').disabled = false;
+  };
+
+  // ============================================================ tabs
+  const tabs = { motion:$('tab-motion'), picture:$('tab-picture') };
+  function showTab(name) {
+    for (const k in tabs) tabs[k].classList.toggle('active', k === name);
+    $('panel-motion').classList.toggle('hidden', name !== 'motion');
+    $('panel-picture').classList.toggle('hidden', name !== 'picture');
+    $('view').classList.toggle('panmode', name !== 'motion');
+    drawGrid();
+  }
+  tabs.motion.onclick = () => showTab('motion');
+  tabs.picture.onclick = () => showTab('picture');
+  const inMotionTab = () => !$('panel-motion').classList.contains('hidden');
+
+  // ============================================================ live view, layout, zoom
+  const view = $('view'), stage = $('stage'), img = $('live'), canvas = $('grid'), ctx = canvas.getContext('2d');
+  let fit = { w:16, h:9, left:0, top:0 }, zoom = 1, tx = 0, ty = 0;
+  const DPR = Math.min(3, (window.devicePixelRatio || 1) * 2);
+
+  // Live video: the server keeps one connection per camera and pushes MJPEG to us.
+  // "HD still" swaps in a full-resolution frame (frozen) for precise zone work.
+  let hdMode = false, streamCam = null;
+  function startStream() {
+    if (!curCam) return;
+    streamCam = curCam; hdMode = false; $('hd').classList.remove('active'); $('hd').textContent = 'Freeze';
+    img.onload = () => { layout(); $('badge').textContent = 'live'; };
+    img.onerror = () => { $('badge').textContent = 'video unavailable, retrying…'; setTimeout(() => { if (streamCam === curCam && !hdMode) startStream(); }, 2000); };
+    img.src = `api/stream?cam=${encodeURIComponent(curCam)}&t=${Date.now()}`;
+    $('badge').textContent = 'connecting…';
+  }
+  async function showHD() {
+    if (!curCam) return;
+    const cam = curCam;
+    $('badge').textContent = 'fetching full-resolution frame…';
+    const p = new Image();
+    p.onload = () => { if (cam !== curCam) return; hdMode = true; img.onload = null; img.src = p.src; layout(); $('badge').textContent = `frozen frame · ${p.naturalWidth}×${p.naturalHeight} · Freeze again to refresh, Live to resume`; $('hd').classList.add('active'); $('hd').textContent = 'Freeze ↻'; $('live-btn').classList.remove('hidden'); };
+    p.onerror = () => { $('badge').textContent = 'could not fetch a full-resolution frame'; };
+    p.src = `api/snapshot?cam=${encodeURIComponent(cam)}&hd=1&t=${Date.now()}`;
+  }
+  $('hd').onclick = showHD;
+  $('live-btn').onclick = () => { $('live-btn').classList.add('hidden'); startStream(); };
+  function renderQuality() {
+    const c = cameras.find(x => x.id === curCam); if (!c) return;
+    const full = (c.quality || 'full') === 'full';
+    $('quality').textContent = full ? 'Full res' : 'Fast';
+    $('quality').classList.toggle('active', full);
+    const v = c.video || {};
+    $('quality').title = `Video source: ${v.detail || v.mode || '…'}. Click to switch between full-resolution main stream and the fast low-res substream.`;
+  }
+  $('quality').onclick = async () => {
+    const c = cameras.find(x => x.id === curCam); if (!c) return;
+    const next = (c.quality || 'full') === 'full' ? 'fast' : 'full';
+    c.quality = next; renderQuality(); $('badge').textContent = 'switching video source…';
+    await post('api/cameras/quality', { host: curCam, quality: next });
+    setTimeout(() => { $('live-btn').classList.add('hidden'); startStream(); }, 1500);
+  };
+  setInterval(() => { if (img.naturalWidth) layout(); }, 1000);   // keep the grid aligned if the frame size changes
+  // the selected camera's thumbnail follows the live view
+  setInterval(() => {
+    if (!curCam) return;
+    const th = $('strip').querySelector(`.cam[data-id="${CSS.escape(curCam)}"] img`); if (!th) return;
+    const p = new Image(); const cam = curCam; p.onload = () => { if (cam === curCam) th.src = p.src; }; p.src = `api/snapshot?cam=${encodeURIComponent(cam)}&t=${Date.now()}`;
+  }, 2500);
+
+  function layout() {
+    const vw = view.clientWidth, vh = view.clientHeight;
+    const nw = img.naturalWidth || 16, nh = img.naturalHeight || 9;
+    const s = Math.min(vw / nw, vh / nh);
+    const w = Math.round(nw * s), h = Math.round(nh * s);
+    const changed = w !== fit.w || h !== fit.h;
+    fit = { w, h, left: Math.round((vw - w) / 2), top: Math.round((vh - h) / 2) };
+    stage.style.width = w + 'px'; stage.style.height = h + 'px';
+    if (changed) { canvas.width = Math.round(w * DPR); canvas.height = Math.round(h * DPR); }
+    applyTransform();
+    if (changed) { drawGrid(); if (sim) { clearTimeout(simTimer); simTimer = setTimeout(renderSim, 0); } }
+  }
+  function applyTransform() {
+    // keep the picture inside the view when zoomed
+    const vw = view.clientWidth, vh = view.clientHeight, zw = fit.w * zoom, zh = fit.h * zoom;
+    const minX = Math.min(0, vw - zw) - fit.left, maxX = Math.max(0, vw - zw) - fit.left;
+    const minY = Math.min(0, vh - zh) - fit.top, maxY = Math.max(0, vh - zh) - fit.top;
+    tx = Math.max(minX, Math.min(maxX, tx)); ty = Math.max(minY, Math.min(maxY, ty));
+    if (zoom === 1) { tx = 0; ty = 0; }
+    stage.style.transform = `translate(${fit.left + tx}px, ${fit.top + ty}px) scale(${zoom})`;
+    $('z-val').textContent = Math.round(zoom * 100) + '%';
+  }
+  function zoomAt(factor, cx, cy) {
+    // cx, cy: client coords; keep that point fixed
+    const r = view.getBoundingClientRect();
+    const px = cx - r.left - fit.left - tx, py = cy - r.top - fit.top - ty;   // point in zoomed stage px
+    const nz = Math.max(1, Math.min(10, zoom * factor));
+    const k = nz / zoom;
+    tx -= px * (k - 1); ty -= py * (k - 1); zoom = nz;
+    applyTransform();
+  }
+  function resetZoom() { zoom = 1; tx = 0; ty = 0; applyTransform(); }
+  $('z-in').onclick = () => { const r = view.getBoundingClientRect(); zoomAt(1.5, r.left + r.width / 2, r.top + r.height / 2); };
+  $('z-out').onclick = () => { const r = view.getBoundingClientRect(); zoomAt(1 / 1.5, r.left + r.width / 2, r.top + r.height / 2); };
+  $('z-reset').onclick = resetZoom;
+  view.addEventListener('wheel', e => {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX, e.clientY);   // pinch / ctrl-wheel
+    else if (zoom > 1 || Math.abs(e.deltaX) > 0) { tx -= e.deltaX; ty -= e.deltaY; applyTransform(); }   // two-finger pan
+    else zoomAt(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX, e.clientY);  // plain mouse wheel at 100%
+  }, { passive:false });
+  window.addEventListener('resize', layout);
+  let spaceDown = false;
+  window.addEventListener('keydown', e => { if (e.code === 'Space' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { spaceDown = true; view.classList.add('panmode'); e.preventDefault(); } });
+  window.addEventListener('keyup', e => { if (e.code === 'Space') { spaceDown = false; if (inMotionTab()) view.classList.remove('panmode'); } });
+
+  // ============================================================ motion polling for the selected camera
+  (async function pollMotion() {
+    if (curCam) {
+      try {
+        const m = await api('api/motion?cam=' + qcam());
+        const el = $('motion');
+        el.classList.toggle('on', !!m.active);
+        el.textContent = m.active ? 'MOTION' : (m.stream === 'connected' ? 'motion: idle' : 'motion: ' + m.stream);
+      } catch {}
+    }
+    setTimeout(pollMotion, 600);
+  })();
+
+  // ============================================================ motion zones
+  const COLORS = ['rgba(255,80,80,A)', 'rgba(80,200,255,A)', 'rgba(120,255,120,A)', 'rgba(255,210,80,A)'];
+  let md = { enable:false, rows:18, cols:22, windows:[] };
+  let cur = 0, painting = null, pan = null;
+
+  function parseMotion(cfg) {
+    md.enable = cfg['MotionDetect[0].Enable'] === 'true';
+    const wins = {}; let rows = 0;
+    for (const k in cfg) {
+      const m = k.match(/^MotionDetect\[0\]\.MotionDetectWindow\[(\d+)\]\.(.+)$/); if (!m) continue;
+      const i = +m[1], f = m[2];
+      wins[i] = wins[i] || { id:i, name:'Region'+(i+1), sens:60, thr:5, region:[] };
+      const r = f.match(/^Region\[(\d+)\]$/);
+      if (r) { wins[i].region[+r[1]] = +cfg[k]; rows = Math.max(rows, +r[1]+1); }
+      else if (f === 'Name') wins[i].name = cfg[k];
+      else if (f === 'Sensitive') wins[i].sens = +cfg[k];
+      else if (f === 'Threshold') wins[i].thr = +cfg[k];
+    }
+    md.windows = Object.values(wins).sort((a,b)=>a.id-b.id);
+    if (!md.windows.length) {
+      const region = [];
+      for (const k in cfg) { const r = k.match(/^MotionDetect\[0\]\.Region\[(\d+)\]$/); if (r) { region[+r[1]] = +cfg[k]; rows = Math.max(rows, +r[1]+1); } }
+      md.windows = [{ id:0, name:'Region', sens:+(cfg['MotionDetect[0].Sensitive']||60), thr:+(cfg['MotionDetect[0].Level']||3), region, legacy:true }];
+    }
+    md.rows = rows || 18;
+    let maxBit = 0;
+    md.windows.forEach(w => w.region.forEach(v => { if (v) maxBit = Math.max(maxBit, Math.floor(Math.log2(v))+1); }));
+    md.cols = Math.max(22, maxBit);
+    md.windows.forEach(w => { for (let r=0;r<md.rows;r++) if (w.region[r]===undefined) w.region[r]=0; });
+    cur = Math.min(cur, md.windows.length-1);
+  }
+
+  async function loadMotion(keepMsg) {
+    if (!curCam) return;
+    const cam = curCam;
+    if (!keepMsg) setMsg($('md-msg'), 'loading…', 'warn');
+    try {
+      const cfg = await api('api/config?cam=' + qcam() + '&name=MotionDetect&name=SmartMotionDetect');
+      if (cam !== curCam) return;
+      if (!('MotionDetect[0].Enable' in cfg)) {
+        const why = cfg['__error__MotionDetect'] ? `camera answered ${cfg['__error__MotionDetect']}` : 'camera returned an empty motion config';
+        setMsg($('md-msg'), `Could not read motion settings (${why}). Retrying…`, 'bad');
+        loadMotion.retries = (loadMotion.retries || 0) + 1;
+        if (loadMotion.retries <= 5) setTimeout(() => { if (cam === curCam) loadMotion(true); }, 2000);
+        return;
+      }
+      loadMotion.retries = 0;
+      parseMotion(cfg); renderWindows(); drawGrid(); renderSmart(cfg);
+      $('md-grid').textContent = `Grid ${md.cols} × ${md.rows} · ${md.windows.length} region${md.windows.length>1?'s':''}`;
+      if (!keepMsg) setMsg($('md-msg'), '');
+    } catch (e) { setMsg($('md-msg'), e.message, 'bad'); }
+  }
+
+  function renderWindows() {
+    const box = $('windows'); box.innerHTML = '';
+    md.windows.forEach((w, i) => {
+      const b = document.createElement('button');
+      b.textContent = w.name || ('Region ' + (i+1));
+      b.style.background = COLORS[i % 4].replace('A', '0.35');
+      b.classList.toggle('active', i === cur);
+      b.onclick = () => { cur = i; renderWindows(); drawGrid(); };
+      box.appendChild(b);
+    });
+    const w = md.windows[cur]; if (!w) return;
+    $('md-enable').checked = md.enable;
+    $('w-name').value = w.name; $('w-name').disabled = !!w.legacy;
+    $('w-sens').value = w.sens; $('w-sens-v').textContent = w.sens;
+    $('w-thr').value = w.thr; $('w-thr-v').textContent = w.thr;
+  }
+  $('w-name').oninput = e => { if (md.windows[cur]) md.windows[cur].name = e.target.value; };
+  $('w-sens').oninput = e => { if (md.windows[cur]) md.windows[cur].sens = +e.target.value; $('w-sens-v').textContent = e.target.value; };
+  $('w-thr').oninput = e => { if (md.windows[cur]) md.windows[cur].thr = +e.target.value; $('w-thr-v').textContent = e.target.value; };
+  $('md-enable').onchange = e => { md.enable = e.target.checked; };
+  $('show-all').onchange = drawGrid;
+  const full = () => (md.cols >= 31 ? 0xFFFFFFFF : (1 << md.cols) - 1) >>> 0;
+  $('w-fill').onclick = () => { if (md.windows[cur]) { md.windows[cur].region = md.windows[cur].region.map(() => full()); drawGrid(); } };
+  $('w-clear').onclick = () => { if (md.windows[cur]) { md.windows[cur].region = md.windows[cur].region.map(() => 0); drawGrid(); } };
+  $('w-invert').onclick = () => { if (md.windows[cur]) { md.windows[cur].region = md.windows[cur].region.map(v => (~v & full()) >>> 0); drawGrid(); } };
+  function cellAt(ev) {
+    const r = canvas.getBoundingClientRect();
+    const x = (ev.clientX - r.left) / r.width, y = (ev.clientY - r.top) / r.height;
+    if (x < 0 || y < 0 || x >= 1 || y >= 1) return null;
+    return { c: Math.floor(x * md.cols), r: Math.floor(y * md.rows) };
+  }
+  const getBit = (w, r, c) => ((w.region[r] >>> c) & 1) === 1;
+  const setBit = (w, r, c, on) => { w.region[r] = on ? (w.region[r] | (1 << c)) >>> 0 : (w.region[r] & ~(1 << c)) >>> 0; };
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('pointerdown', ev => {
+    canvas.setPointerCapture(ev.pointerId);
+    if (!inMotionTab() || spaceDown || ev.button !== 0) { pan = { x: ev.clientX, y: ev.clientY, tx, ty }; view.classList.add('panning'); return; }
+    const w = md.windows[cur]; const cell = cellAt(ev); if (!w || !cell) return;
+    painting = ev.altKey ? false : !getBit(w, cell.r, cell.c);
+    setBit(w, cell.r, cell.c, painting); drawGrid();
+  });
+  canvas.addEventListener('pointermove', ev => {
+    if (pan) { tx = pan.tx + (ev.clientX - pan.x); ty = pan.ty + (ev.clientY - pan.y); applyTransform(); return; }
+    if (painting === null) return;
+    const w = md.windows[cur]; const cell = cellAt(ev); if (!w || !cell) return;
+    if (getBit(w, cell.r, cell.c) !== painting) { setBit(w, cell.r, cell.c, painting); drawGrid(); }
+  });
+  const endPointer = () => { painting = null; pan = null; view.classList.remove('panning'); };
+  canvas.addEventListener('pointerup', endPointer); canvas.addEventListener('pointercancel', endPointer);
+
+  function drawGrid() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (!inMotionTab() || !md.windows.length) return;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const W = canvas.width / DPR, H = canvas.height / DPR, cw = W / md.cols, ch = H / md.rows;
+    md.windows.forEach((w, i) => {
+      if (i !== cur && !$('show-all').checked) return;
+      ctx.fillStyle = COLORS[i % 4].replace('A', i === cur ? '0.45' : '0.18');
+      for (let r = 0; r < md.rows; r++) for (let c = 0; c < md.cols; c++) if (getBit(w, r, c)) ctx.fillRect(c*cw, r*ch, cw, ch);
+    });
+    ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 1 / Math.max(1, zoom / 2); ctx.beginPath();
+    for (let c = 0; c <= md.cols; c++) { ctx.moveTo(c*cw, 0); ctx.lineTo(c*cw, H); }
+    for (let r = 0; r <= md.rows; r++) { ctx.moveTo(0, r*ch); ctx.lineTo(W, r*ch); }
+    ctx.stroke();
+  }
+
+  $('md-save').onclick = async () => {
+    if (!curCam) return;
+    const p = { 'MotionDetect[0].Enable': md.enable ? 'true' : 'false' };
+    md.windows.forEach(w => {
+      if (w.legacy) {
+        w.region.forEach((v, r) => p[`MotionDetect[0].Region[${r}]`] = v);
+        p['MotionDetect[0].Sensitive'] = w.sens; p['MotionDetect[0].Level'] = w.thr;
+      } else {
+        const b = `MotionDetect[0].MotionDetectWindow[${w.id}]`;
+        p[`${b}.Name`] = w.name; p[`${b}.Sensitive`] = w.sens; p[`${b}.Threshold`] = w.thr;
+        w.region.forEach((v, r) => p[`${b}.Region[${r}]`] = v);
+      }
+    });
+    Object.assign(p, paramsFrom(smartPending));
+    setMsg($('md-msg'), 'sending…', 'warn'); $('md-save').disabled = true;
+    try {
+      await post('api/set', { cam: curCam, params: p });
+      commit(smartPending, smartCfg);
+      setMsg($('md-msg'), 'Saved to camera ✓', 'ok');
+      setTimeout(() => loadMotion(true), 800);
+    } catch (e) { setMsg($('md-msg'), 'Camera refused: ' + e.message, 'bad'); }
+    $('md-save').disabled = false;
+  };
+  $('md-reload').onclick = () => { smartPending[curCam] = {}; loadMotion(); };
+
+  // Smart motion (human/vehicle) on cameras that have it; applied immediately like picture settings
+  const SMART = [
+    { label:'Smart motion (AI)', key:'SmartMotionDetect[0].Enable', type:'bool' },
+    { label:'Detect people', key:'SmartMotionDetect[0].ObjectTypes.Human', type:'bool' },
+    { label:'Detect vehicles', key:'SmartMotionDetect[0].ObjectTypes.Vehicle', type:'bool' },
+    { label:'AI sensitivity', key:'SmartMotionDetect[0].Sensitivity', type:'select', options:[['Low','Low'],['Middle','Medium'],['High','High']] },
+  ];
+  let smartCfg = {};
+  function renderSmart(cfg) {
+    smartCfg = cfg;
+    const box = $('smart-box'); box.innerHTML = '';
+    const items = SMART.filter(i => i.key in cfg); if (!items.length) { updateMotionSaveLabel(); return; }
+    const h = document.createElement('h2'); h.textContent = 'Smart motion (sent with the button above)'; box.appendChild(h);
+    items.forEach(item => box.appendChild(controlRow(item, item.key, cfg, [item.key], smartPending, updateMotionSaveLabel)));
+    updateMotionSaveLabel();
+  }
+  function updateMotionSaveLabel() {
+    const n = pendingCount(smartPending);
+    $('md-save').textContent = n ? `Send to camera (+${n} smart)` : 'Send to camera';
+  }
+
+  // ---- staged changes: nothing is sent until the user presses Send ----
+  // store[camId][displayKey] = { label, old, val, targets }
+  const picPending = {}, smartPending = {};
+  const pendingFor = (store) => (store[curCam] = store[curCam] || {});
+  const pendingCount = (store) => Object.keys(store[curCam] || {}).length;
+
+  function stageChange(store, key, item, cfg, targets, val, onChange) {
+    const p = pendingFor(store);
+    if (String(val) === String(cfg[key])) delete p[key];
+    else p[key] = { label: item.label, old: cfg[key], val: String(val), targets, pretty: prettyVal(item, val), prettyOld: prettyVal(item, cfg[key]) };
+    onChange();
+  }
+  function prettyVal(item, v) {
+    if (item.type === 'select') { const o = item.options.find(o => o[0] === String(v)); return o ? o[1] : String(v); }
+    if (item.type === 'bool') return v === 'true' || v === true ? 'on' : 'off';
+    return String(v);
+  }
+  function paramsFrom(store) {
+    const params = {};
+    Object.values(store[curCam] || {}).forEach(ch => ch.targets.forEach(k => params[k] = ch.val));
+    return params;
+  }
+  function commit(store, cfg) {   // after a successful send, make the staged values the new baseline
+    Object.values(store[curCam] || {}).forEach(ch => ch.targets.forEach(k => cfg[k] = ch.val));
+    store[curCam] = {};
+  }
+
+  // generic control row used by Smart motion and Picture; edits are staged in `store`
+  function controlRow(item, key, cfg, targets, store, onChange) {
+    const row = document.createElement('div'); row.className = 'row';
+    const lab = document.createElement('label'); lab.textContent = item.label; row.appendChild(lab);
+    const keys = targets && targets.length ? targets : [key];
+    const staged = (store[curCam] || {})[key];
+    const current = staged ? staged.val : cfg[key];
+    row.classList.toggle('changed', !!staged);
+    const update = (val) => {
+      stageChange(store, key, item, cfg, keys, val, onChange); row.classList.toggle('changed', !!(store[curCam] || {})[key]);
+      if (store === picPending) {
+        const mode = $('previewmode').value;
+        if (mode === 'camera') queuePreview(keys, val);
+        applySim();
+      }
+    };
+    if (item.type === 'range') {
+      const inp = document.createElement('input'); inp.type = 'range'; inp.min = item.min; inp.max = item.max; inp.value = +current;
+      const v = document.createElement('span'); v.className = 'val'; v.textContent = current;
+      inp.oninput = () => { v.textContent = inp.value; update(inp.value); };
+      row.appendChild(inp); row.appendChild(v);
+    } else if (item.type === 'select') {
+      const sel = document.createElement('select');
+      const opts = item.options.slice(); if (!opts.some(o => o[0] === cfg[key])) opts.push([cfg[key], cfg[key] + ' (current)']);
+      opts.forEach(([val, text]) => { const o = document.createElement('option'); o.value = val; o.textContent = text; sel.appendChild(o); });
+      sel.value = current; sel.onchange = () => update(sel.value); row.appendChild(sel);
+    } else if (item.type === 'bool') {
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = current === 'true'; cb.onchange = () => update(cb.checked ? 'true' : 'false'); row.appendChild(cb);
+    }
+    return row;
+  }
+  // ---- software preview: approximate the camera's picture controls with an SVG filter on the live image ----
+  // Scales were calibrated against an LNB8111: brightness is an additive offset of ~0.0133 per unit,
+  // contrast a slope of 1 + 0.015 per unit around mid-grey, gamma an exponent of 1 - 0.008 per unit.
+  // Saturation, hue, sharpness and white-balance gains are reasonable guesses (couldn't be measured at night).
+  const SIM = {   // field name (last part of the camera key) -> how to simulate a change from old value a to new value b
+    Brightness: (a, b) => ({ intercept: (b - a) * 0.0133 }),
+    Contrast:   (a, b) => ({ slope: (1 + (b - 50) * 0.015) / Math.max(0.05, 1 + (a - 50) * 0.015) }),
+    Gamma:      (a, b) => ({ gamma: (1 - (b - 50) * 0.008) / Math.max(0.1, 1 - (a - 50) * 0.008) }),
+    Saturation: (a, b) => ({ sat: b / Math.max(1, a) }),
+    Hue:        (a, b) => ({ hue: (b - a) * 1.8 }),
+    Sharpness:  (a, b) => ({ sharp: (b - a) / 50 }),
+    GainRed:    (a, b) => ({ r: (1 + (b - 50) / 100) / Math.max(0.1, 1 + (a - 50) / 100) }),
+    GainBlue:   (a, b) => ({ b: (1 + (b - 50) / 100) / Math.max(0.1, 1 + (a - 50) / 100) }),
+    Flip:       (a, b) => ({ flip: b === 'true' }),
+    Mirror:     (a, b) => ({ mirror: b === 'true' }),
+  };
+  const simulable = (key) => key.split('.').pop() in SIM;
+  // The simulation is done on a canvas with plain pixel math (works in every browser, including on a
+  // live MJPEG image): a per-channel lookup table for brightness/contrast/gamma, a 3x3 colour matrix
+  // for saturation/hue/white-balance gain, and an optional unsharp pass.
+  const simCanvas = $('simcanvas'), simCtx = simCanvas.getContext('2d', { willReadFrequently: true });
+  let sim = null, simTimer = null;
+  function applySim() {
+    const p = (curCam && picPending[curCam]) || {};
+    const mode = $('previewmode').value;
+    let s = { intercept: 0, slope: 1, gamma: 1, sat: 1, hue: 0, sharp: 0, r: 1, b: 1, flip: null, mirror: null }, active = false;
+    if (mode === 'software') {
+      Object.keys(p).forEach(key => {
+        const f = SIM[key.split('.').pop()]; if (!f) return;
+        const ch = p[key]; Object.assign(s, f(+ch.old, isNaN(+ch.val) ? ch.val : +ch.val)); active = true;
+      });
+    }
+    if (!active) { sim = null; clearTimeout(simTimer); simTimer = null; simCanvas.classList.add('hidden'); $('simbadge').classList.add('hidden'); return; }
+    // lookup table: contrast around mid-grey, brightness offset, then gamma
+    const lut = new Uint8ClampedArray(256);
+    for (let i = 0; i < 256; i++) {
+      let v = (i / 255) * s.slope + 0.5 * (1 - s.slope) + s.intercept;
+      v = Math.min(1, Math.max(0, v));
+      lut[i] = Math.round(Math.pow(v, s.gamma) * 255);
+    }
+    // colour matrix = gains × hueRotate × saturate (standard sRGB luma weights)
+    const sat = Math.max(0, s.sat), lr = 0.2126, lg = 0.7152, lb = 0.0722;
+    const S = [lr + (1 - lr) * sat, lg - lg * sat, lb - lb * sat,
+               lr - lr * sat, lg + (1 - lg) * sat, lb - lb * sat,
+               lr - lr * sat, lg - lg * sat, lb + (1 - lb) * sat];
+    const th = s.hue * Math.PI / 180, c = Math.cos(th), sn = Math.sin(th);
+    const H = [0.213 + c * 0.787 - sn * 0.213, 0.715 - c * 0.715 - sn * 0.715, 0.072 - c * 0.072 + sn * 0.928,
+               0.213 - c * 0.213 + sn * 0.143, 0.715 + c * 0.285 + sn * 0.140, 0.072 - c * 0.072 - sn * 0.283,
+               0.213 - c * 0.213 - sn * 0.787, 0.715 - c * 0.715 + sn * 0.715, 0.072 + c * 0.928 + sn * 0.072];
+    const mul = (A, B) => { const M = new Array(9); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) M[i*3+j] = A[i*3]*B[j] + A[i*3+1]*B[3+j] + A[i*3+2]*B[6+j]; return M; };
+    let M = mul(H, S); M = [M[0]*s.r, M[1]*s.r, M[2]*s.r, M[3], M[4], M[5], M[6]*s.b, M[7]*s.b, M[8]*s.b];
+    const identity = Math.abs(sat - 1) < 1e-6 && Math.abs(s.hue) < 1e-6 && Math.abs(s.r - 1) < 1e-6 && Math.abs(s.b - 1) < 1e-6;
+    const flipNow = picCfg['VideoImageControl[0].Flip'] === 'true', mirNow = picCfg['VideoImageControl[0].Mirror'] === 'true';
+    sim = { lut, M, identity, sharp: Math.max(0, s.sharp), flip: s.flip === null ? false : s.flip !== flipNow, mirror: s.mirror === null ? false : s.mirror !== mirNow };
+    simCanvas.classList.remove('hidden'); $('simbadge').classList.remove('hidden');
+    if (!simTimer) renderSim();
+  }
+  // Frames for the simulation come from /api/snapshot (the server's latest decoded frame) rather than
+  // from the MJPEG <img>, because some browsers won't draw a multipart image onto a canvas.
+  const simSrc = new Image();
+  let simSrcBusy = false, simSrcCam = null;
+  function fetchSimFrame() {
+    if (simSrcBusy || !curCam) return;
+    simSrcBusy = true; const cam = curCam;
+    const p = new Image();
+    p.onload = () => { simSrcBusy = false; if (cam === curCam) { simSrc.src = p.src; simSrcCam = cam; } };
+    p.onerror = () => { simSrcBusy = false; };
+    p.src = `api/snapshot?cam=${encodeURIComponent(cam)}&t=${Date.now()}`;
+  }
+  function renderSim() {
+    simTimer = null;
+    if (!sim) return;
+    fetchSimFrame();
+    const source = (simSrc.naturalWidth && simSrcCam === curCam) ? simSrc : (img.naturalWidth ? img : null);
+    if (source && !$('stage').classList.contains('hidden')) {
+      const scale = Math.min(1.5, window.devicePixelRatio || 1);
+      const w = Math.max(2, Math.round(fit.w * scale)), h = Math.max(2, Math.round(fit.h * scale));
+      if (simCanvas.width !== w || simCanvas.height !== h) { simCanvas.width = w; simCanvas.height = h; }
+      simCtx.save();
+      simCtx.setTransform(sim.mirror ? -1 : 1, 0, 0, sim.flip ? -1 : 1, sim.mirror ? w : 0, sim.flip ? h : 0);
+      try { simCtx.drawImage(source, 0, 0, w, h); } catch (e) {}
+      simCtx.restore();
+      try {
+        const id = simCtx.getImageData(0, 0, w, h), d = id.data, lut = sim.lut, M = sim.M;
+        if (sim.identity) {
+          for (let i = 0; i < d.length; i += 4) { d[i] = lut[d[i]]; d[i+1] = lut[d[i+1]]; d[i+2] = lut[d[i+2]]; }
+        } else {
+          for (let i = 0; i < d.length; i += 4) {
+            const r = d[i], g = d[i+1], b = d[i+2];
+            const nr = M[0]*r + M[1]*g + M[2]*b, ng = M[3]*r + M[4]*g + M[5]*b, nb = M[6]*r + M[7]*g + M[8]*b;
+            d[i] = lut[nr < 0 ? 0 : nr > 255 ? 255 : nr | 0]; d[i+1] = lut[ng < 0 ? 0 : ng > 255 ? 255 : ng | 0]; d[i+2] = lut[nb < 0 ? 0 : nb > 255 ? 255 : nb | 0];
+          }
+        }
+        if (sim.sharp > 0) unsharp(d, w, h, sim.sharp);
+        simCtx.putImageData(id, 0, 0);
+      } catch (e) { /* image not ready yet */ }
+    }
+    simTimer = setTimeout(renderSim, 160);
+  }
+  function unsharp(d, w, h, amount) {
+    // out = p + amount * (p - blur3x3(p)) on each channel
+    const src = new Uint8ClampedArray(d);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const i = (y * w + x) * 4;
+      for (let ch = 0; ch < 3; ch++) {
+        const k = i + ch;
+        const blur = (src[k - w*4 - 4] + src[k - w*4] + src[k - w*4 + 4] + src[k - 4] + src[k] + src[k + 4] + src[k + w*4 - 4] + src[k + w*4] + src[k + w*4 + 4]) / 9;
+        d[k] = src[k] + amount * (src[k] - blur);
+      }
+    }
+  }
+
+  // ---- live preview on the camera: push adjustments as you make them (throttled), remember what was previewed ----
+  const previewed = {};            // previewed[camId] = Set of camera keys that currently hold a previewed (unkept) value
+  let previewQueue = {}, previewTimer = null, previewCam = null;
+  function queuePreview(keys, val) {
+    if (previewCam && previewCam !== curCam) flushPreview();
+    previewCam = curCam;
+    keys.forEach(k => previewQueue[k] = String(val));
+    clearTimeout(previewTimer); previewTimer = setTimeout(flushPreview, 180);
+  }
+  async function flushPreview() {
+    clearTimeout(previewTimer); previewTimer = null;
+    const cam = previewCam, params = previewQueue; previewQueue = {};
+    if (!cam || !Object.keys(params).length) return;
+    const set = (previewed[cam] = previewed[cam] || new Set()); Object.keys(params).forEach(k => set.add(k));
+    try { await post('api/set', { cam, params }); if (cam === curCam) setMsg($('pic-msg'), 'previewing on camera — press Keep to make it permanent, Revert to undo', 'warn'); }
+    catch (e) { if (cam === curCam) setMsg($('pic-msg'), 'preview failed: ' + e.message, 'bad'); }
+  }
+  async function revertPreview(cam, cfg) {
+    // put the camera back to the baseline values for everything that was previewed and not kept
+    const set = previewed[cam]; if (!set || !set.size) return true;
+    const params = {}; set.forEach(k => { if (k in cfg) params[k] = cfg[k]; });
+    await post('api/set', { cam, params });
+    set.clear();
+    return true;
+  }
+
+  function renderPendingList(store, el) {
+    const p = store[curCam] || {}; const n = Object.keys(p).length;
+    const soft = store === picPending && $('previewmode').value === 'software';
+    el.innerHTML = n ? Object.entries(p).map(([key, ch]) => `<div class="pend"><b>${ch.label}</b><span>${ch.prettyOld} → <b>${ch.pretty}</b>${ch.targets.length > 1 ? ` <span class="tiny">(${ch.targets.length} profiles)</span>` : ''}${soft && !simulable(key) ? ' <span class="tiny nosim">not simulated</span>' : ''}</span></div>`).join('') : `<span class="tiny">${$('previewmode').value === 'camera' ? 'No unkept changes.' : 'No unsent changes.'}</span>`;
+    return n;
+  }
+
+  // ============================================================ picture settings
+  const PIC = [
+    { h:'Color' },
+    { label:'Brightness', key:'VideoColor[0][P].Brightness', type:'range', min:0, max:100 },
+    { label:'Contrast',   key:'VideoColor[0][P].Contrast',   type:'range', min:0, max:100 },
+    { label:'Saturation', key:'VideoColor[0][P].Saturation', type:'range', min:0, max:100 },
+    { label:'Hue',        key:'VideoColor[0][P].Hue',        type:'range', min:0, max:100 },
+    { label:'Gamma',      key:'VideoColor[0][P].Gamma',      type:'range', min:0, max:100 },
+    { label:'Chroma suppress', key:'VideoColor[0][P].ChromaSuppress', type:'range', min:0, max:100 },
+    { h:'Sharpness & noise' },
+    { label:'Sharpness',  key:'VideoInSharpness[0][P].Sharpness', type:'range', min:0, max:100 },
+    { label:'Sharpness mode', key:'VideoInSharpness[0][P].Mode', type:'select', options:[['0','Auto'],['1','Manual']] },
+    { label:'2D noise reduction', key:'VideoInDenoise[0][P].2DEnable', type:'bool' },
+    { label:'2D NR level', key:'VideoInDenoise[0][P].2DLevel', type:'range', min:0, max:100 },
+    { label:'3D NR mode', key:'VideoInDenoise[0][P].3DType', type:'select', options:[['Auto','Auto'],['Manual','Manual'],['Off','Off']] },
+    { label:'3D NR level (auto)', key:'VideoInDenoise[0][P].3DAutoType.AutoLevel', type:'range', min:0, max:100 },
+    { label:'3D NR spatial (manual)', key:'VideoInDenoise[0][P].3DManulType.SnfLevel', type:'range', min:0, max:100 },
+    { label:'3D NR temporal (manual)', key:'VideoInDenoise[0][P].3DManulType.TnfLevel', type:'range', min:0, max:100 },
+    { label:'2D NR level', key:'VideoInDenoise[0][P].2DDenoise.Level', type:'range', min:0, max:100 },
+    { label:'3D NR level', key:'VideoInDenoise[0][P].3DDenoise.Level', type:'range', min:0, max:100 },
+    { h:'Exposure & backlight' },
+    { label:'Exposure mode', key:'VideoInExposure[0][P].Mode', type:'select', options:[['0','Auto'],['1','Low noise'],['2','Low motion blur'],['3','Manual'],['4','Aperture priority'],['5','Shutter priority'],['6','Gain priority']] },
+    { label:'Exposure compensation', key:'VideoInExposure[0][P].Compensation', type:'range', min:0, max:100 },
+    { label:'Anti-flicker', key:'VideoInExposure[0][P].AntiFlicker', type:'select', options:[['0','Outdoor'],['1','50 Hz'],['2','60 Hz']] },
+    { label:'Backlight mode', key:'VideoInBacklight[0][P].Mode', type:'select', options:[['Off','Off'],['Backlight','BLC'],['WideDynamic','WDR'],['GlareInhibition','HLC'],['SSA','SSA']] },
+    { label:'WDR level', key:'VideoInBacklight[0][P].WideDynamicRange.Level', type:'range', min:0, max:100 },
+    { label:'HLC level', key:'VideoInBacklight[0][P].GlareInhibition.Level', type:'range', min:0, max:100 },
+    { h:'Day / night' },
+    { label:'Day/night mode', key:'VideoInDayNight[0][P].Mode', type:'select', options:[['Color','Color'],['BlackWhite','Black & white'],['Brightness','Auto']] },
+    { label:'Switch sensitivity', key:'VideoInDayNight[0][P].Sensitivity', type:'range', min:1, max:3 },
+    { label:'Switch delay (s)', key:'VideoInDayNight[0][P].Delay', type:'range', min:2, max:10 },
+    { h:'White balance' },
+    { label:'WB mode', key:'VideoInWhiteBalance[0][P].Mode', type:'select', options:[['Auto','Auto'],['Natural','Natural'],['StreetLamp','Street lamp'],['Outdoor','Outdoor'],['Manual','Manual'],['Indoor','Indoor']] },
+    { label:'Red gain', key:'VideoInWhiteBalance[0][P].GainRed', type:'range', min:0, max:100 },
+    { label:'Blue gain', key:'VideoInWhiteBalance[0][P].GainBlue', type:'range', min:0, max:100 },
+    { h:'Orientation' },
+    { label:'Flip', key:'VideoImageControl[0].Flip', type:'bool' },
+    { label:'Mirror', key:'VideoImageControl[0].Mirror', type:'bool' },
+  ];
+  const PIC_NAMES = ['VideoColor','VideoInSharpness','VideoInDenoise','VideoInExposure','VideoInBacklight','VideoInDayNight','VideoInWhiteBalance','VideoImageControl','VideoInMode'];
+  let picCfg = {};
+
+  async function loadPicture() {
+    if (!curCam) return;
+    const cam = curCam;
+    setMsg($('pic-msg'), 'loading…', 'warn');
+    try {
+      const cfg = await api('api/config?cam=' + qcam() + '&' + PIC_NAMES.map(n => 'name=' + n).join('&'));
+      if (cam !== curCam) return;
+      picCfg = cfg;
+      renderPicture(); applySim(); setMsg($('pic-msg'), '');
+    } catch (e) { setMsg($('pic-msg'), e.message, 'bad'); }
+  }
+  $('profile').onchange = async () => {
+    if (pendingCount(picPending)) { if (!confirm('Switching the profile target reverts your unkept picture changes. Continue?')) { $('profile').value = $('profile').dataset.prev || 'all'; return; } await revertPreview(curCam, picCfg); }
+    $('profile').dataset.prev = $('profile').value; picPending[curCam] = {}; renderPicture(); applySim();
+  };
+  $('pic-reload').onclick = async () => { await revertPreview(curCam, picCfg).catch(() => {}); picPending[curCam] = {}; loadPicture(); };
+  window.addEventListener('beforeunload', e => { if (Object.values(previewed).some(s => s && s.size)) { e.preventDefault(); e.returnValue = ''; } });
+
+  function renderPicture() {
+    const sel = $('profile').value, all = sel === 'all', P = all ? '0' : sel, box = $('pic-controls'); box.innerHTML = '';
+    let pendingHeader = null, shown = 0;
+    PIC.forEach(item => {
+      if (item.h) { pendingHeader = item.h; return; }
+      const key = item.key.replace('[P]', `[${P}]`);
+      if (!(key in picCfg)) return;
+      if (pendingHeader) { const h = document.createElement('h2'); h.textContent = pendingHeader; box.appendChild(h); pendingHeader = null; }
+      shown++;
+      // when "All profiles" is selected, the same value is written to every profile index the camera reports
+      const targets = all ? [0, 1, 2, 3].map(i => item.key.replace('[P]', `[${i}]`)).filter(k => k in picCfg) : [key];
+      box.appendChild(controlRow(item, key, picCfg, targets, picPending, updatePicButtons));
+    });
+    if (!shown) box.innerHTML = '<div class="hint">No picture settings reported for this profile.</div>';
+    updatePicButtons();
+  }
+  function updatePicButtons() {
+    const n = renderPendingList(picPending, $('pic-pending'));
+    const live = $('previewmode').value === 'camera';
+    $('pic-send').disabled = !n; $('pic-discard').disabled = !n;
+    $('pic-send').textContent = n ? (live ? `Keep ${n} change${n > 1 ? 's' : ''}` : `Send ${n} change${n > 1 ? 's' : ''}`) : (live ? 'Keep changes' : 'Send changes');
+    $('pic-discard').textContent = live ? 'Revert' : 'Discard';
+    tabs.picture.textContent = n ? `Picture (${n})` : 'Picture';
+  }
+  $('previewmode').onchange = async () => {
+    // leaving camera-preview mode with unkept previews: put the camera back first
+    if (pendingCount(picPending) && previewed[curCam] && previewed[curCam].size && $('previewmode').value !== 'camera') {
+      await revertPreview(curCam, picCfg).catch(() => {});
+      setMsg($('pic-msg'), 'Camera restored; your changes are now previewed in software only', 'warn');
+    }
+    if ($('previewmode').value === 'camera' && pendingCount(picPending)) { queuePreview(Object.keys(paramsFrom(picPending)), null); previewQueue = paramsFrom(picPending); }
+    applySim(); updatePicButtons();
+  };
+  $('pic-send').onclick = async () => {
+    const params = paramsFrom(picPending); if (!Object.keys(params).length) return;
+    const cam = curCam;
+    setMsg($('pic-msg'), 'sending…', 'warn'); $('pic-send').disabled = true;
+    try {
+      clearTimeout(previewTimer); previewQueue = {};
+      await post('api/set', { cam, params });           // final values (idempotent if already previewed)
+      if (previewed[cam]) previewed[cam].clear();
+      const wasSoft = $('previewmode').value === 'software';
+      commit(picPending, picCfg); renderPicture(); applySim();
+      setMsg($('pic-msg'), wasSoft ? 'Sent ✓ — the real picture updates within a second or two' : 'Kept ✓ — these are now the camera\'s settings', 'ok');
+    } catch (e) { setMsg($('pic-msg'), 'Camera refused: ' + e.message, 'bad'); $('pic-send').disabled = false; }
+  };
+  $('pic-discard').onclick = async () => {
+    const cam = curCam, live = $('previewmode').value === 'camera';
+    clearTimeout(previewTimer); previewQueue = {};
+    if (live) setMsg($('pic-msg'), 'reverting…', 'warn');
+    try { await revertPreview(cam, picCfg); picPending[cam] = {}; renderPicture(); applySim(); setMsg($('pic-msg'), live ? 'Reverted — camera is back to its previous values' : 'Changes discarded', live ? 'ok' : ''); }
+    catch (e) { setMsg($('pic-msg'), 'Revert failed: ' + e.message, 'bad'); }
+  };
+
+  // ============================================================ go
+  showEmpty(true);
+  refreshStatus();
+  thumbTick();
+})();
+</script>
+</body>
+</html>
