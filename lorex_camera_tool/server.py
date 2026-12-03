@@ -1356,19 +1356,26 @@ class Frigate:
             msg = {"message": (body or b"")[:300].decode(errors="replace")}
         if st != 200 or (isinstance(msg, dict) and msg.get("success") is False):
             return {"ok": False, "detail": f"Frigate refused the mask update (HTTP {st}): {msg.get('message') if isinstance(msg, dict) else msg}"}
-        got = self.masks_fresh(name)
-        problems = []
-        for kind, on in (("motion", motion), ("objects", objects)):
-            if not on:
-                continue
-            items = got[kind]["items"]
-            want = dict(zip(new_names, polygons))
-            for k, v in want.items():
-                if items.get(k) != v:
-                    problems.append(f"{kind} mask {k} not applied")
-            extra = [k for k in items if self.MASK_RE.fullmatch(k) and k not in want]
-            if extra:
-                problems.append(f"{kind}: old mask(s) {', '.join(extra)} still present, remove them in Frigate's mask editor")
+        # Frigate answers before the new config is live; read back until it shows up (a few seconds at most)
+        want = dict(zip(new_names, polygons))
+        for attempt in range(8):
+            got = self.masks_fresh(name)
+            problems = []
+            for kind, on in (("motion", motion), ("objects", objects)):
+                if not on:
+                    continue
+                items = got[kind]["items"]
+                for k, v in want.items():
+                    if items.get(k) != v:
+                        problems.append(f"{kind} mask {k} not applied")
+                extra = [k for k in items if self.MASK_RE.fullmatch(k) and k not in want]
+                if extra:
+                    problems.append(f"{kind}: old mask(s) {', '.join(extra)} still present, remove them in Frigate's mask editor")
+            if not problems:
+                break
+            time.sleep(0.75)
+        if problems and all(p.endswith("not applied") for p in problems):
+            problems = ["Frigate accepted the masks but has not shown them yet; press Reload in a few seconds to check"]
         detail = "; ".join(problems) if problems else f"{len(polygons)} mask{'s' if len(polygons) != 1 else ''} written" + (" (motion + objects)" if motion and objects else " (motion only)" if motion else " (objects only)")
         return {"ok": not problems, "detail": detail, "masks": got}
 

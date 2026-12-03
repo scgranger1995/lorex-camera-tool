@@ -1,3 +1,6 @@
+## 1.1.2
+- Frigate applies a mask update a moment after answering; the tool now waits for the masks to show up before reporting instead of flagging them as not applied.
+
 ## 1.1.1
 - Finds the Frigate add-on from the host network: asks the Supervisor's DNS for the Frigate container address (the host resolver does not know add-on names). Accepts Frigate's plain-text version answer.
 
