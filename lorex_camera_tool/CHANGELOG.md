@@ -1,3 +1,6 @@
+## 1.2.2
+- A camera whose Frigate inputs carry no record role is shown as recording from its detect stream (Frigate's default) instead of "nothing", so the restart hint no longer shows for untouched cameras.
+
 ## 1.2.1
 - Reads Frigate's config file correctly (Frigate returns it as a JSON string). The detect-size option is off by default.
 

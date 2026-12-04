@@ -1495,6 +1495,7 @@ class Frigate:
             roles = [str(r) for r in (i.get("roles") or [])]
             rec = i if "record" in roles else rec
             det = i if "detect" in roles else det
+        rec = rec or det                       # Frigate records from the detect stream when no input has the record role
         d = cam.get("detect") or {}
         return {"record": kind(rec), "detect": {"stream": kind(det), "width": d.get("width"), "height": d.get("height"), "fps": d.get("fps")},
                 "inputs": len(inputs)}
