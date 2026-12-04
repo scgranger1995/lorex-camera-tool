@@ -223,6 +223,15 @@
     <div class="row"><button class="ghost" id="fr-settings">Frigate address…</button></div>
     <div class="tiny">Everything outside your zones becomes Frigate motion masks named <i>outside_zone</i>, <i>outside_zone_2</i>… Other masks (for example the on-screen clock) are left alone. UniFi Protect has no zone editor for these cameras: it takes motion from the camera itself, so sending the zone to the camera is what updates Protect.</div>
 
+    <h2>Frigate recording</h2>
+    <div class="row"><label>Record from</label>
+      <select id="fr-rec"><option value="sub">Substream (what Frigate detects on)</option><option value="main">Main stream (full resolution)</option></select>
+    </div>
+    <div class="row toggle sub"><input type="checkbox" id="fr-native" checked><label for="fr-native">Detect at the substream's own size</label></div>
+    <div class="tiny" id="fr-rec-status"></div>
+    <div class="row"><button class="ghost" id="fr-rec-apply">Apply to Frigate</button><button class="ghost" id="fr-restart">Restart Frigate</button></div>
+    <div class="tiny">Recording from the main stream keeps Frigate's clips at the camera's full resolution while detection stays on the light substream. Frigate copies that stream without re-encoding, so it costs bandwidth and disk, not CPU; shorten the retention in Frigate if space is tight. Applying edits Frigate's config file (the previous file is kept in this add-on's data folder); it takes effect after <b>Restart Frigate</b>, about a minute without detection or recording.</div>
+
     <h2>Send</h2>
     <div class="row">
       <button class="primary" id="md-save">Send to camera</button>
@@ -1000,6 +1009,7 @@
     const cam = curCam, d = design(); if (!cam || !d) return;
     const el = $('fr-status'), sel = $('fr-name');
     el.textContent = 'checking Frigate…';
+    loadFrigateStreams();
     try {
       const s = await api('api/frigate/status?cam=' + qcam() + (d.frigate.name ? '&name=' + encodeURIComponent(d.frigate.name) : ''));
       if (cam !== curCam) return;
@@ -1012,6 +1022,43 @@
       el.innerHTML = `Frigate ${s.version || ''} at ${s.url}` + (s.name ? ` · camera <b>${s.name}</b>` + (m.length ? ` · masks: ${m.join(', ')}` : ' · no masks yet') : ' · <span class="warn">no matching camera</span>') + (s.error ? ` · <span class="bad">${s.error}</span>` : '');
     } catch (e) { if (cam === curCam) el.innerHTML = `<span class="bad">${e.message}</span>`; }
   }
+  // ---- which camera stream Frigate records from (main = full resolution, sub = the detect stream)
+  const streamWord = s => s === 'main' ? 'main stream' : s === 'sub' ? 'substream' : s === 'none' ? 'nothing' : 'another stream';
+  async function loadFrigateStreams() {
+    const cam = curCam, d = design(); if (!cam || !d) return;
+    const el = $('fr-rec-status'); el.textContent = 'checking streams…';
+    try {
+      const s = await api('api/frigate/streams?cam=' + qcam() + (d.frigate.name ? '&name=' + encodeURIComponent(d.frigate.name) : ''));
+      if (cam !== curCam) return;
+      const c = s.camera || {}, det = s.detect || {};
+      const camInfo = (k, label) => c[k] ? ` (camera ${label} ${c[k]}${c[k + '_fps'] ? ' @ ' + c[k + '_fps'] + ' fps' : ''}${c[k + '_codec'] ? ', ' + c[k + '_codec'] : ''})` : '';
+      if (!s.ok) { el.innerHTML = `<span class="warn">${s.error || 'no stream info'}</span>` + camInfo('main', 'main stream') + camInfo('sub', 'substream'); return; }
+      $('fr-rec').value = s.record === 'main' ? 'main' : 'sub';
+      el.innerHTML = `Recording from the <b>${streamWord(s.record)}</b>${camInfo('main', 'main stream')}` +
+        ` · detecting on the <b>${streamWord(det.stream)}</b> at ${det.width || '?'}×${det.height || '?'}${det.fps ? ' @ ' + det.fps + ' fps' : ''}${camInfo('sub', 'substream')}` +
+        (s.record_enabled === false ? ' · <span class="warn">recording is disabled in Frigate</span>' : '') +
+        (s.retain && s.retain.alerts != null ? ` · keeps alerts ${s.retain.alerts} d, detections ${s.retain.detections} d` : '') +
+        (s.pending_restart ? ' · <span class="warn">saved, restart Frigate to apply</span>' : '') +
+        (s.camera_error ? ` · <span class="warn">${s.camera_error}</span>` : '');
+    } catch (e) { if (cam === curCam) el.innerHTML = `<span class="bad">${e.message}</span>`; }
+  }
+  $('fr-rec-apply').onclick = async () => {
+    const d = design(); if (!d) return;
+    const el = $('fr-rec-status'); el.textContent = 'writing Frigate config…';
+    try {
+      const r = await post('api/frigate/streams', { cam: curCam, name: d.frigate.name || '', record: $('fr-rec').value, detect_native: $('fr-native').checked, restart: false });
+      if (!r.ok) { el.innerHTML = `<span class="bad">${r.error}</span>`; return; }
+      el.innerHTML = r.detail + (r.changed && r.changed.length ? ` · changed: ${r.changed.join(', ')}` : '') + (r.restart_needed ? ' · <span class="warn">restart Frigate to apply</span>' : '');
+    } catch (e) { el.innerHTML = `<span class="bad">${e.message}</span>`; }
+  };
+  $('fr-restart').onclick = async () => {
+    if (!confirm('Restart Frigate now? Detection and recording pause for about a minute.')) return;
+    const el = $('fr-rec-status'); el.textContent = 'restarting Frigate…';
+    try {
+      const r = await post('api/frigate/restart', {});
+      el.innerHTML = r.ok ? `${r.detail} · press Reload afterwards` : `<span class="bad">${r.error}</span>`;
+    } catch (e) { el.innerHTML = `<span class="bad">${e.message}</span>`; }
+  };
   $('fr-settings').onclick = async () => {
     const s = await api('api/settings');
     $('fs-url').value = s.frigate_url || ''; $('fs-user').value = s.frigate_user || ''; $('fs-pass').value = ''; $('fs-pass').placeholder = s.frigate_password_set ? '(saved — leave blank to keep)' : 'only for the authenticated port 8971';

@@ -1,3 +1,6 @@
+## 1.2.0
+- **Frigate recording** per camera: record from the camera's full-resolution main stream while Frigate keeps detecting on the light substream (a `<camera>_record` go2rtc stream plus a record-only input, written through Frigate's config API with the previous file kept in /data), optionally pinning the detect size to the substream's own resolution. Shows what each Frigate role uses and what the camera encodes; **Restart Frigate** applies it.
+
 ## 1.1.3
 - **Shapes mark** per camera: *Areas to watch* (the shapes are the zone, as before) or *Areas to ignore* (the shapes are what to leave out, like Frigate's own mask editor: the camera is armed everywhere else and Frigate gets the shapes themselves, exactly as drawn, instead of a grid-snapped complement). Pick *Areas to ignore* when you have drawn the sky, the road or a neighbour's yard.
 

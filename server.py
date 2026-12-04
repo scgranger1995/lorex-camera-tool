@@ -11,6 +11,10 @@ Standard library only (Python 3.9+). Run:  python3 server.py [--port 8787] [--la
 import argparse, base64, hashlib, http.server, json, math, os, re, shutil, socket, struct, subprocess, sys, threading, time
 import urllib.parse, urllib.request, urllib.error
 from http import HTTPStatus
+try:
+    import yaml                      # py3-yaml in the add-on image; only needed to rewire Frigate's streams
+except ImportError:                  # pragma: no cover
+    yaml = None
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONF_DIR = os.path.join(os.path.expanduser("~"), ".config", "lorex-camera-tool")
@@ -1270,22 +1274,25 @@ class Frigate:
         cls._cache["miss"] = time.time()
         raise urllib.error.URLError("no Frigate found at the usual addresses; set its address in the Frigate settings")
 
-    def _request(self, method, path, body=None, retry_auth=True):
+    def _request(self, method, path, body=None, retry_auth=True, text=None, timeout=None):
         data = None
         headers = {"Accept": "application/json"}
         if body is not None:
             data = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
+        elif text is not None:
+            data = text.encode()
+            headers["Content-Type"] = "text/plain"
         if self.cookie:
             headers["Cookie"] = self.cookie
         req = urllib.request.Request(self.url + path, data=data, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as r:
                 return r.status, r.read()
         except urllib.error.HTTPError as e:
             if e.code == 401 and retry_auth and self.user:
                 self.login()
-                return self._request(method, path, body, retry_auth=False)
+                return self._request(method, path, body, retry_auth=False, text=text, timeout=timeout)
             return e.code, e.read()
 
     def login(self):
@@ -1423,6 +1430,250 @@ class Frigate:
     def masks_fresh(self, name):
         self.config(refresh=True)
         return self.masks(name)
+
+    # ---- stream wiring: record from the camera's main stream, detect on the substream
+    def raw_config(self):
+        """Frigate's config file as text. It carries the camera passwords, so it never leaves the add-on."""
+        st, body = self._request("GET", "/api/config/raw")
+        if st != 200:
+            raise ValueError(f"Frigate answered HTTP {st} for its config file")
+        return body.decode(errors="replace")
+
+    def raw_doc(self):
+        if yaml is None:
+            raise ValueError("PyYAML is not installed, so the Frigate config cannot be edited here")
+        return yaml.safe_load(self.raw_config()) or {}
+
+    def save_raw_config(self, text, restart=False):
+        """Validate and write the config file through Frigate; optionally restart it right away."""
+        opt = "restart" if restart else "saveonly"
+        st, body = self._request("POST", f"/api/config/save?save_option={opt}", text=text, timeout=30)
+        try:
+            msg = json.loads(body or b"{}")
+        except ValueError:
+            msg = {"message": (body or b"")[:400].decode(errors="replace")}
+        detail = redact_urls(str(msg.get("message") if isinstance(msg, dict) else msg))
+        if st != 200 or (isinstance(msg, dict) and msg.get("success") is False):
+            raise ValueError(f"Frigate refused the config (HTTP {st}): {detail[:600]}")
+        return detail
+
+    def restart(self):
+        st, body = self._request("POST", "/api/restart", timeout=20)
+        if st != 200:
+            raise ValueError(f"Frigate answered HTTP {st} to the restart request")
+        return True
+
+    @classmethod
+    def stream_info(cls, doc, name):
+        """Which camera stream each Frigate role uses, from a config document (file or running). No addresses are returned."""
+        cam = ((doc.get("cameras") or {}).get(name)) or {}
+        streams = ((doc.get("go2rtc") or {}).get("streams") or {})
+
+        def sources(path):
+            path = str(path or "")
+            if cls._hosts_in(path) & {"127.0.0.1", "localhost", "::1"} and "8554" in path:
+                key = path.rstrip("/").rsplit("/", 1)[-1].split("?")[0]
+                srcs = streams.get(key)
+                return [str(s) for s in (srcs if isinstance(srcs, list) else [srcs])] if srcs else []
+            return [path]
+
+        def kind(inp):
+            if not inp:
+                return "none"
+            subs = {m.group(1) for s in sources(inp.get("path")) for m in [re.search(r"subtype=(\d)", s)] if m}
+            return "main" if subs == {"0"} else "sub" if subs == {"1"} else "other"
+
+        rec = det = None
+        inputs = [i if isinstance(i, dict) else {"path": i} for i in ((cam.get("ffmpeg") or {}).get("inputs") or [])]
+        for i in inputs:
+            roles = [str(r) for r in (i.get("roles") or [])]
+            rec = i if "record" in roles else rec
+            det = i if "detect" in roles else det
+        d = cam.get("detect") or {}
+        return {"record": kind(rec), "detect": {"stream": kind(det), "width": d.get("width"), "height": d.get("height"), "fps": d.get("fps")},
+                "inputs": len(inputs)}
+
+
+def redact_urls(text):
+    """Hide the login part of any rtsp:// or http:// address in a message."""
+    return re.sub(r"(\w+://)[^/\s@]+@", r"\1***@", str(text))
+
+
+RES_NAMES = {"QCIF": (176, 144), "CIF": (352, 240), "HD1": (352, 480), "BCIF": (704, 240), "D1": (704, 480), "WD1": (960, 576),
+             "QVGA": (320, 240), "VGA": (640, 480), "SVGA": (800, 600), "XVGA": (1024, 768), "WXGA": (1280, 800),
+             "720P": (1280, 720), "1080P": (1920, 1080), "1.3M": (1280, 960), "3M": (2048, 1536), "4M": (2688, 1520),
+             "5M": (2592, 1944), "4K": (3840, 2160), "8M": (3840, 2160)}
+
+
+def res_from_name(s):
+    s = str(s or "").strip()
+    m = re.fullmatch(r"(\d+)\s*[xX*]\s*(\d+)", s)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    return RES_NAMES.get(s.upper())
+
+
+def camera_encode_info(cam):
+    """Resolution, frame rate and codec of the camera's main stream and substream (Dahua Encode table)."""
+    enc = cam.get_config("Encode")
+    if not enc:
+        raise ValueError("the camera returned no Encode table")
+
+    def v(fmt, key):
+        return enc.get(f"Encode[0].{fmt}[0].Video.{key}")
+
+    def num(x):
+        try:
+            return float(x) if "." in str(x) else int(x)
+        except (TypeError, ValueError):
+            return None
+
+    out = {}
+    for label, fmt in (("sub", "ExtraFormat"), ("main", "MainFormat")):
+        size = res_from_name(v(fmt, "resolution"))
+        out[label] = f"{size[0]}x{size[1]}" if size else (v(fmt, "resolution") or "?")
+        out[label + "_size"] = list(size) if size else None
+        out[label + "_fps"] = num(v(fmt, "FPS"))
+        out[label + "_codec"] = v(fmt, "Compression")
+        out[label + "_kbps"] = num(v(fmt, "BitRate"))
+    return out
+
+
+def main_stream_url(cam):
+    host = cam.host.split(":")[0]
+    return (f"rtsp://{urllib.parse.quote(cam.user, safe='')}:{urllib.parse.quote(cam.password, safe='')}"
+            f"@{host}:554/cam/realmonitor?channel=1&subtype=0")
+
+
+def rewire_record(doc, name, mode, record_url=None, detect_size=None):
+    """Edit a parsed Frigate config in place. mode "main": camera `name` records from its own go2rtc stream
+    `<name>_record` (fed by record_url, the camera's main stream) and keeps detecting on the existing input.
+    mode "sub": back to one input that both records and detects. detect_size=(w, h) pins the detect resolution.
+    Returns a list of what changed (empty when the config was already like that)."""
+    cam = (doc.get("cameras") or {}).get(name)
+    if not isinstance(cam, dict):
+        raise ValueError(f"Frigate has no camera named {name!r}")
+    ff = cam.setdefault("ffmpeg", {})
+    inputs = [dict(i) if isinstance(i, dict) else {"path": i} for i in (ff.get("inputs") or [])]
+    if not inputs:
+        raise ValueError(f"{name}: Frigate's config lists no inputs for this camera")
+
+    def roles(i):
+        return [str(r) for r in (i.get("roles") or [])]
+
+    detect = next((i for i in inputs if "detect" in roles(i)), inputs[0])
+    others = [i for i in inputs if i is not detect and "record" not in roles(i)]      # audio-only inputs and such are kept
+    rec_key = f"{name}_record"
+    streams = doc.setdefault("go2rtc", {}).setdefault("streams", {})
+    changed = []
+    if mode == "main":
+        if not record_url:
+            raise ValueError("no main-stream address for the record input")
+        if streams.get(rec_key) != [record_url]:
+            streams[rec_key] = [record_url]
+            changed.append(f"go2rtc stream {rec_key}")
+        rec = {k: v for k, v in detect.items() if k not in ("path", "roles")}
+        rec["path"] = f"rtsp://127.0.0.1:8554/{rec_key}"
+        rec["roles"] = ["record"]
+        det_roles = [r for r in roles(detect) if r != "record"]
+        if "detect" not in det_roles:
+            det_roles.append("detect")
+        new_inputs = [rec, dict(detect, roles=det_roles)] + others
+    else:
+        if rec_key in streams:
+            streams.pop(rec_key)
+            changed.append(f"go2rtc stream {rec_key} removed")
+        det_roles = roles(detect)
+        for r in ("record", "detect"):
+            if r not in det_roles:
+                det_roles.append(r)
+        new_inputs = [dict(detect, roles=det_roles)] + others
+    if new_inputs != inputs:
+        ff["inputs"] = new_inputs
+        changed.append("record input" if mode == "main" else "single input")
+    if detect_size:
+        det = cam.setdefault("detect", {})
+        w, h = int(detect_size[0]), int(detect_size[1])
+        if det.get("width") != w or det.get("height") != h:
+            det["width"], det["height"] = w, h
+            changed.append(f"detect {w}x{h}")
+    return changed
+
+
+def frigate_streams(host, override=None):
+    """GET view: how Frigate's camera for `host` records and detects, plus what the camera itself encodes."""
+    out = {"ok": False}
+    try:
+        fr = Frigate.from_settings()
+        name = override or fr.camera_for_host(host)
+        out["name"] = name
+        if not name:
+            raise ValueError("no Frigate camera streams from this address; pick one under Frigate camera")
+        running = fr.config()
+        rcam = (running.get("cameras") or {}).get(name) or {}
+        live = Frigate.stream_info(running, name)
+        out.update(live)
+        out["record_enabled"] = ((rcam.get("record") or {}).get("enabled"))
+        out["retain"] = {"alerts": (((rcam.get("record") or {}).get("alerts") or {}).get("retain") or {}).get("days"),
+                         "detections": (((rcam.get("record") or {}).get("detections") or {}).get("retain") or {}).get("days")}
+        try:
+            saved = Frigate.stream_info(fr.raw_doc(), name)
+            saved["detect"] = {**live["detect"], **{k: v for k, v in saved["detect"].items() if v is not None}}
+            out["pending_restart"] = saved != live
+            if saved != live:
+                out.update(saved)
+        except Exception as e:
+            out["file_error"] = redact_urls(e)
+        out["ok"] = True
+    except urllib.error.URLError as e:
+        out["error"] = f"Frigate unreachable: {getattr(e, 'reason', e)}"
+    except Exception as e:
+        out["error"] = redact_urls(e)
+    cam = REG.get(host)
+    if cam and not cam.error:
+        try:
+            out["camera"] = camera_encode_info(cam)
+        except Exception as e:
+            out["camera_error"] = f"could not read the camera's encode settings: {e}"
+    return out
+
+
+def frigate_set_streams(cam, d):
+    """POST: rewire the Frigate camera matching `cam` to record from the main stream ("main") or the substream ("sub")."""
+    mode = "main" if d.get("record") == "main" else "sub"
+    fr = Frigate.from_settings()
+    name = (d.get("name") or "").strip() or ((STORE.design(cam.host) or {}).get("frigate") or {}).get("name") or fr.camera_for_host(cam.host)
+    if not name:
+        return {"ok": False, "error": "no Frigate camera matches this camera; pick one under Frigate camera"}
+    size = None
+    if d.get("detect_native"):
+        info = camera_encode_info(cam)
+        size = info.get("sub_size")
+        if not size:
+            return {"ok": False, "error": f"could not read the substream resolution from the camera (got {info.get('sub')!r})"}
+    text = fr.raw_config()
+    doc = yaml.safe_load(text) or {} if yaml else None
+    if doc is None:
+        return {"ok": False, "error": "PyYAML is not installed, so the Frigate config cannot be edited here"}
+    changed = rewire_record(doc, name, mode, main_stream_url(cam) if mode == "main" else None, size)
+    out = {"ok": True, "name": name, "changed": changed, "record": mode}
+    if not changed:
+        out["detail"] = "Frigate is already set up that way"
+        return out
+    # keep the previous file next to our own data (0600, like the camera logins) in case something goes wrong
+    try:
+        os.makedirs(CONF_DIR, exist_ok=True)
+        fd = os.open(os.path.join(CONF_DIR, "frigate-config-before.yml"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+    except OSError:
+        pass
+    new_text = yaml.safe_dump(doc, sort_keys=False, default_flow_style=False, allow_unicode=True, width=4096)
+    restart = bool(d.get("restart"))
+    out["detail"] = fr.save_raw_config(new_text, restart=restart)
+    out["restart_needed"] = not restart
+    out.update(Frigate.stream_info(doc, name))
+    return out
 
 
 def frigate_status(host=None, override=None):
@@ -1598,6 +1849,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if u.path == "/api/frigate/status":
                 host = q.get("cam", [None])[0]
                 return self._send(200, frigate_status(host, q.get("name", [None])[0] or ((STORE.design(host) or {}).get("frigate") or {}).get("name") if host else None))
+            if u.path == "/api/frigate/streams":
+                host = q.get("cam", [None])[0]
+                if not host:
+                    return self._send(400, {"error": "cam is required"})
+                return self._send(200, frigate_streams(host, q.get("name", [None])[0] or ((STORE.design(host) or {}).get("frigate") or {}).get("name")))
             cam = self._cam(q)
             if not cam:
                 return
@@ -1714,9 +1970,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self._send(404, {"error": f"unknown camera {host!r}"})
                 STORE.set_design(host, clean_design(d.get("design") or {}))
                 return self._send(200, {"ok": True})
+            if u.path == "/api/frigate/restart":
+                try:
+                    Frigate.from_settings().restart()
+                    return self._send(200, {"ok": True, "detail": "Frigate is restarting; this takes up to a minute"})
+                except urllib.error.URLError as e:
+                    return self._send(200, {"ok": False, "error": f"Frigate unreachable: {getattr(e, 'reason', e)}"})
+                except Exception as e:
+                    return self._send(200, {"ok": False, "error": redact_urls(e)})
             cam = self._cam({}, d)
             if not cam:
                 return
+            if u.path == "/api/frigate/streams":
+                try:
+                    return self._send(200, frigate_set_streams(cam, d))
+                except urllib.error.URLError as e:
+                    return self._send(200, {"ok": False, "error": f"Frigate unreachable: {getattr(e, 'reason', e)}"})
+                except Exception as e:
+                    return self._send(200, {"ok": False, "error": redact_urls(e)})
             if u.path == "/api/zones/preview":
                 design = clean_design(d.get("design") or {})
                 encoding = camera_encoding(cam, design)

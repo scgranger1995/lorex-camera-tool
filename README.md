@@ -36,7 +36,10 @@ window.
   cell masks. After **Send to camera** the tool reads the camera back and confirms it holds the
   zone. With **Also update Frigate's masks** the area outside the zones is written to Frigate
   (motion masks and, optionally, object masks named `outside_zone`, `outside_zone_2`…) through
-  its API, other masks untouched; the Frigate camera is matched by stream address. UniFi Protect
+  its API, other masks untouched; the Frigate camera is matched by stream address. **Frigate
+  recording** switches the matching Frigate camera to record from the camera's full-resolution main
+  stream (detection stays on the substream) and can pin the detect size to the substream's own
+  resolution; it rewrites Frigate's config file through its API and needs a Frigate restart. UniFi Protect
   takes motion from the camera itself, so there is nothing separate to send. "Copy to…" stores a
   design on other cameras. On cameras with AI motion (LNB9252B) the Smart motion section exposes
   people/vehicle detection and AI sensitivity. A red MOTION flag (and the thumbnail dot) lights
