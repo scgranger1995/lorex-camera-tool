@@ -1437,7 +1437,13 @@ class Frigate:
         st, body = self._request("GET", "/api/config/raw")
         if st != 200:
             raise ValueError(f"Frigate answered HTTP {st} for its config file")
-        return body.decode(errors="replace")
+        text = body.decode(errors="replace")
+        if text.lstrip().startswith('"'):          # Frigate wraps the file in a JSON string
+            try:
+                text = json.loads(text)
+            except ValueError:
+                pass
+        return text
 
     def raw_doc(self):
         if yaml is None:

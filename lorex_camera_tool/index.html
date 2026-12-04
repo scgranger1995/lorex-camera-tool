@@ -227,7 +227,7 @@
     <div class="row"><label>Record from</label>
       <select id="fr-rec"><option value="sub">Substream (what Frigate detects on)</option><option value="main">Main stream (full resolution)</option></select>
     </div>
-    <div class="row toggle sub"><input type="checkbox" id="fr-native" checked><label for="fr-native">Detect at the substream's own size</label></div>
+    <div class="row toggle sub"><input type="checkbox" id="fr-native"><label for="fr-native">Also set Frigate's detect size to the substream's own resolution</label></div>
     <div class="tiny" id="fr-rec-status"></div>
     <div class="row"><button class="ghost" id="fr-rec-apply">Apply to Frigate</button><button class="ghost" id="fr-restart">Restart Frigate</button></div>
     <div class="tiny">Recording from the main stream keeps Frigate's clips at the camera's full resolution while detection stays on the light substream. Frigate copies that stream without re-encoding, so it costs bandwidth and disk, not CPU; shorten the retention in Frigate if space is tight. Applying edits Frigate's config file (the previous file is kept in this add-on's data folder); it takes effect after <b>Restart Frigate</b>, about a minute without detection or recording.</div>
